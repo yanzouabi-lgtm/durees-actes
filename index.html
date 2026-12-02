@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Durées d'actes</title>
+  <meta name="theme-color" content="#257de0">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div id="loading" class="screen-center"><p>Chargement…</p></div>
+
+  <section id="login" class="screen-center" hidden>
+    <div class="card login-card">
+      <img src="icons/icon.svg" alt="" width="64" height="64">
+      <h1>Durées d'actes</h1>
+      <p>Enregistrez et analysez la durée de vos consultations, chirurgies et préparations.</p>
+      <button id="btn-login" class="btn primary big">Se connecter avec Google</button>
+      <p id="login-error" class="error" hidden></p>
+    </div>
+  </section>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <a href="#historique" class="brand"><img src="icons/icon.svg" alt="" width="28" height="28"> Durées d'actes</a>
+      <nav>
+        <a href="#historique" data-route="historique">Historique</a>
+        <a href="#stats" data-route="stats">Statistiques</a>
+        <a href="#reglages" data-route="reglages">Réglages</a>
+      </nav>
+      <button id="chrono-badge" class="chrono-badge" type="button" hidden title="Chronomètre en cours : cliquer pour ouvrir">⏱ <span></span></button>
+    </header>
+    <main id="view"></main>
+    <button id="fab" class="fab" type="button" aria-label="Nouvelle durée" title="Nouvelle durée">+</button>
+  </div>
+
+  <dialog id="entry-dialog">
+    <form id="entry-form" novalidate>
+      <h2 id="entry-title">Nouvelle durée</h2>
+
+      <label class="field">
+        <span>Acte</span>
+        <select name="actId"></select>
+      </label>
+
+      <fieldset class="field">
+        <legend>Espèce</legend>
+        <div class="segmented" id="species-group"></div>
+      </fieldset>
+
+      <label class="field">
+        <span>Personne</span>
+        <select name="personId"></select>
+      </label>
+      <p id="no-person" class="hint" hidden>Aucune personne enregistrée : ajoutez-en dans <a href="#reglages" data-close>Réglages</a>.</p>
+
+      <div class="chrono" id="chrono-box">
+        <div class="chrono-display" id="chrono-display">00:00:00</div>
+        <div class="chrono-buttons">
+          <button type="button" class="btn" data-chrono="start">Démarrer</button>
+          <button type="button" class="btn" data-chrono="pause">Pause</button>
+          <button type="button" class="btn primary" data-chrono="stop">Arrêter</button>
+          <button type="button" class="btn ghost" data-chrono="reset">Remettre à zéro</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span>Durée</span>
+        <div class="duration-inputs">
+          <input type="number" name="hours" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Heures">
+          <span>h</span>
+          <input type="number" name="minutes" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Minutes">
+          <span>min</span>
+        </div>
+      </div>
+
+      <label class="field" id="date-field" hidden>
+        <span>Date</span>
+        <input type="date" name="date">
+      </label>
+
+      <p class="error" id="entry-error" hidden></p>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="entry-cancel">Annuler</button>
+        <button type="submit" class="btn primary">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
