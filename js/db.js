@@ -7,10 +7,10 @@ import {
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, getDoc, addDoc, updateDoc, deleteDoc, onSnapshot, writeBatch,
-  Timestamp, serverTimestamp,
+  Timestamp, serverTimestamp, deleteField,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
-export { Timestamp, serverTimestamp };
+export { Timestamp, serverTimestamp, deleteField };
 
 let auth;
 let db;

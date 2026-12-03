@@ -87,14 +87,25 @@ git push
 ## Utilisation
 
 - **Bouton +** (en bas à droite, sur toutes les pages) : nouvelle durée.
-  - Saisie en heures et minutes. Si le champ heures est vide, la durée fait moins d'une heure.
-  - Ou bien le **chronomètre** : Démarrer, puis Arrêter remplit les heures et les minutes.
-    Le chronomètre continue même si la fenêtre est fermée ou la page rechargée
+  - Saisie en heures, minutes et secondes (un champ vide compte pour 0).
+  - Ou bien le **chronomètre** : Démarrer, puis Arrêter remplit la durée à la seconde près.
+  - **Pause** (ex. attente d'un résultat de prise de sang) : bouton Pause, puis Reprendre.
+    Chaque partie et chaque pause sont enregistrées ; la durée retenue pour les statistiques est le temps effectif,
+    sans les pauses. Le détail et le total avec pauses apparaissent dans l'historique et l'export CSV.
+    Sans chronomètre, « + Ajouter un temps de pause » permet de saisir la pause à la main.
+  - **Plusieurs actes en même temps** : on peut fermer la fenêtre (bouton Fermer) pendant qu'un chronomètre tourne ou est en pause,
+    et cliquer sur + pour chronométrer un autre acte. Chaque chronomètre en cours apparaît en haut de la page
+    (acte, temps, état) ; un clic dessus rouvre sa fenêtre pour reprendre, arrêter et enregistrer.
+    Pour abandonner un chronomètre sans l'enregistrer : la croix × de sa pastille, ou « Supprimer ce chrono »
+    dans sa fenêtre (une confirmation est demandée).
+  - Les chronomètres continuent même si la fenêtre est fermée ou la page rechargée
     (une pastille ⏱ s'affiche alors en haut de la page).
-  - La date est enregistrée automatiquement. La dernière personne et la dernière espèce sont pré-remplies.
+  - La date est enregistrée automatiquement. La personne cochée « Par défaut » dans Réglages
+    et la dernière espèce utilisée sont pré-remplies.
 - **Historique** : filtres, modification (✎), suppression (🗑), export CSV pour Excel.
 - **Statistiques** : un tableau par acte ; cliquer sur un acte pour voir l'histogramme et l'évolution.
   La section **Comparer** met deux actes ou deux personnes côte à côte.
+  La case **Afficher les secondes** choisit entre les durées exactes et un arrondi à la minute supérieure.
 - **Réglages** : actes (catégorie, objectif de durée), personnes, catégories.
   Archiver retire un élément de la saisie sans effacer son historique.
 - **Hors ligne** : les saisies sont gardées sur l'appareil et synchronisées au retour du réseau.

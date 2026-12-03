@@ -1,10 +1,11 @@
 import { firebaseConfig } from './firebase-config.js';
 import {
   initFirebase, onUser, login, logout, setUid, seedIfNeeded, subscribe, setErrorHandler,
-  addItem, updateItem, deleteItem, Timestamp, serverTimestamp,
+  addItem, updateItem, deleteItem, Timestamp, serverTimestamp, deleteField,
 } from './db.js';
 import {
-  fmtDur, fmtRange, parseHM, splitHM, fmtDate, fmtDateShort, dateKey, fmtClock, fmtPct, esc,
+  fmtDur, fmtSec, ceilMinute, fmtRange, parseHM, splitHM, parseHMS, splitHMS,
+  fmtDate, fmtDateShort, dateKey, fmtClock, fmtPct, esc,
 } from './format.js';
 import { describe, shareWithin, makeBins, countInBins } from './stats.js';
 
@@ -39,7 +40,13 @@ const state = {
   historyLimit: HISTORY_PAGE,
   selectedActId: null,
   compare: { type: 'acts', a: '', b: '', actId: '' },
+  // Statistiques : à la seconde près, ou arrondies à la minute supérieure. Choix mémorisé dans le navigateur.
+  precise: localStorage.precise !== '0',
 };
+
+// Valeur affichée dans les statistiques selon le mode choisi (en secondes).
+const disp = sec => (state.precise || Number.isNaN(sec) ? sec : ceilMinute(sec));
+const F = (sec, opts = {}) => fmtSec(sec, { precise: state.precise, ...opts });
 
 let unsubscribers = [];
 let charts = [];
@@ -171,7 +178,13 @@ function start() {
       listen('categories'),
       listen('acts'),
       listen('people'),
-      listen('records', r => ({ ...r, date: r.date?.toDate ? r.date.toDate() : new Date() })),
+      // Les premières durées étaient stockées en minutes (durationMin) : converties en secondes.
+      listen('records', r => ({
+        ...r,
+        durationSec: r.durationSec ?? (r.durationMin ?? 0) * 60,
+        pauseSec: r.pauseSec ?? 0,
+        date: r.date?.toDate ? r.date.toDate() : new Date(),
+      })),
     ];
     route();
   });
@@ -257,6 +270,12 @@ view.addEventListener('change', e => {
     state.compare[el.dataset.compare] = el.value;
     if (el.dataset.compare === 'type') Object.assign(state.compare, { a: '', b: '', actId: '' });
     renderView(true);
+  } else if (el.dataset.pref === 'precise') {
+    state.precise = el.checked;
+    localStorage.precise = el.checked ? '1' : '0';
+    renderView(true);
+  } else if (el.dataset.default) {
+    setDefaultPerson(el.dataset.id);
   } else if (el.dataset.edit) {
     saveSettingsField(el);
   }
@@ -310,7 +329,7 @@ view.addEventListener('submit', e => {
 function renderHistory() {
   const rows = filterRecords(state.records, state.filters).sort((a, b) => b.date - a.date);
   const shown = rows.slice(0, state.historyLimit);
-  const total = rows.reduce((s, r) => s + r.durationMin, 0);
+  const total = rows.reduce((s, r) => s + r.durationSec, 0);
 
   view.innerHTML = `
     <div class="page-head">
@@ -319,7 +338,7 @@ function renderHistory() {
     </div>
     ${filtersHtml()}
     <div class="toolbar">
-      <span class="muted">${rows.length} durée${rows.length > 1 ? 's' : ''}${rows.length ? ` · total ${fmtDur(total)}` : ''}</span>
+      <span class="muted">${rows.length} durée${rows.length > 1 ? 's' : ''}${rows.length ? ` · total ${fmtSec(total)}` : ''}</span>
       <button type="button" class="btn" data-action="export" ${rows.length ? '' : 'disabled'}>Exporter en CSV</button>
     </div>
     ${rows.length ? `
@@ -335,7 +354,8 @@ function renderHistory() {
           <td class="muted hide-mobile">${esc(catName(actById(r.actId)?.categoryId))}</td>
           <td>${esc(speciesLabel(r.species))}</td>
           <td>${esc(personName(r.personId))}</td>
-          <td class="num strong">${fmtDur(r.durationMin)}</td>
+          <td class="num strong">${fmtSec(r.durationSec)}${r.pauseSec
+            ? `<div class="duration-detail">${esc(durationDetail(r))}</div>` : ''}</td>
           <td class="actions">
             <button type="button" class="icon-btn" data-action="edit" data-id="${esc(r.id)}" title="Modifier" aria-label="Modifier">✎</button>
             <button type="button" class="icon-btn danger" data-action="delete" data-id="${esc(r.id)}" title="Supprimer" aria-label="Supprimer">🗑</button>
@@ -353,7 +373,7 @@ function renderHistory() {
 function confirmDelete(id) {
   const r = state.records.find(x => x.id === id);
   if (!r) return;
-  if (!confirm(`Supprimer cette durée ?\n\n${actName(r.actId)} · ${fmtDur(r.durationMin)} · ${fmtDate(r.date)}`)) return;
+  if (!confirm(`Supprimer cette durée ?\n\n${actName(r.actId)} · ${fmtSec(r.durationSec)} · ${fmtDate(r.date)}`)) return;
   deleteItem('records', id);
   toast('Durée supprimée');
 }
@@ -362,7 +382,8 @@ function exportCsv() {
   const rows = filterRecords(state.records, state.filters).sort((a, b) => a.date - b.date);
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
   const lines = [
-    ['Date', 'Catégorie', 'Acte', 'Espèce', 'Personne', 'Rôle', 'Durée (min)', 'Durée (h min)'],
+    ['Date', 'Catégorie', 'Acte', 'Espèce', 'Personne', 'Rôle', 'Durée (secondes)', 'Durée (minutes)', 'Durée',
+      'Pause (secondes)', 'Total avec pauses (secondes)', 'Détail des parties'],
     ...rows.map(r => [
       fmtDate(r.date),
       catName(actById(r.actId)?.categoryId),
@@ -370,8 +391,13 @@ function exportCsv() {
       speciesLabel(r.species),
       personName(r.personId),
       personById(r.personId)?.role ?? '',
-      r.durationMin,
-      fmtDur(r.durationMin),
+      r.durationSec,
+      // Minutes décimales avec virgule, pour les calculs dans Excel en français.
+      String(Math.round(r.durationSec / 60 * 100) / 100).replace('.', ','),
+      fmtSec(r.durationSec),
+      r.pauseSec,
+      r.durationSec + r.pauseSec,
+      r.parts?.length > 1 ? partsText(r.parts, r.pauses) : '',
     ]),
   ].map(l => l.map(q).join(';'));
   // BOM + point-virgule : ouverture directe et correcte dans Excel en français.
@@ -387,11 +413,17 @@ function exportCsv() {
 // Statistiques
 // ---------------------------------------------------------------------------
 
+// Statistiques calculées sur les durées exactes (en secondes) ; l'arrondi éventuel ne s'applique qu'à l'affichage.
+// L'écart à l'objectif est calculé sur la moyenne affichée, pour rester cohérent avec ce qu'on lit.
 function statsForAct(act, records) {
-  const values = records.map(r => r.durationMin);
+  const values = records.map(r => r.durationSec);
   const d = describe(values);
-  const target = act?.targetMin ?? null;
-  return { ...d, target, gap: target != null ? d.mean - target : NaN, within: shareWithin(values, target), values };
+  const target = act?.targetMin != null ? act.targetMin * 60 : null;
+  return {
+    ...d, target,
+    gap: target != null ? disp(d.mean) - target : NaN,
+    within: shareWithin(values, target),
+  };
 }
 
 function selectAct(actId) {
@@ -416,21 +448,27 @@ function renderStats() {
     return `<tr data-act="${esc(a.id)}" tabindex="0" class="clickable ${a.id === state.selectedActId ? 'selected' : ''}">
       <th scope="row">${esc(a.name)}</th>
       <td class="num">${s.n}</td>
-      <td class="num strong">${fmtDur(s.median)}</td>
-      <td class="num">${fmtDur(s.mean)}</td>
-      <td class="num">${fmtDur(s.sd)}</td>
-      <td class="num">${fmtDur(s.min)}</td>
-      <td class="num">${fmtDur(s.q1)}</td>
-      <td class="num">${fmtDur(s.q3)}</td>
-      <td class="num">${fmtDur(s.max)}</td>
-      <td class="num">${s.target != null ? fmtDur(s.target) : '<span class="muted">—</span>'}</td>
-      <td class="num">${s.target != null ? fmtDur(s.gap, { signed: true }) : '<span class="muted">—</span>'}</td>
+      <td class="num strong">${F(s.median)}</td>
+      <td class="num">${F(s.mean)}</td>
+      <td class="num">${F(s.sd)}</td>
+      <td class="num">${F(s.min)}</td>
+      <td class="num">${F(s.q1)}</td>
+      <td class="num">${F(s.q3)}</td>
+      <td class="num">${F(s.max)}</td>
+      <td class="num">${s.target != null ? F(s.target) : '<span class="muted">—</span>'}</td>
+      <td class="num">${s.target != null ? F(s.gap, { signed: true }) : '<span class="muted">—</span>'}</td>
       <td class="num">${s.target != null ? fmtPct(s.within) : '<span class="muted">—</span>'}</td>
     </tr>`;
   };
 
   view.innerHTML = `
-    <div class="page-head"><h1>Statistiques</h1></div>
+    <div class="page-head">
+      <h1>Statistiques</h1>
+      <label class="toggle" title="Décoché : chaque statistique est arrondie à la minute supérieure">
+        <input type="checkbox" data-pref="precise" ${state.precise ? 'checked' : ''}>
+        Afficher les secondes
+      </label>
+    </div>
     ${filtersHtml()}
     ${groups.length ? `
     <p class="hint">Cliquez sur un acte pour voir la répartition de ses durées et leur évolution.</p>
@@ -476,10 +514,10 @@ function detailHtml(act, records) {
     </div>
     <div class="tiles">
       ${tile('Mesures', s.n)}
-      ${tile('Médiane', fmtDur(s.median), `Q1 ${fmtDur(s.q1)} · Q3 ${fmtDur(s.q3)}`)}
-      ${tile('Moyenne', fmtDur(s.mean), `écart-type ${fmtDur(s.sd)}`)}
+      ${tile('Médiane', F(s.median), `Q1 ${F(s.q1)} · Q3 ${F(s.q3)}`)}
+      ${tile('Moyenne', F(s.mean), `écart-type ${F(s.sd)}`)}
       ${s.target != null
-        ? tile('Objectif', fmtDur(s.target), `${fmtPct(s.within)} des durées dans l'objectif`)
+        ? tile('Objectif', F(s.target), `${fmtPct(s.within)} des durées dans l'objectif`)
         : tile('Objectif', '—', 'à définir dans Réglages')}
     </div>
     <div class="chart-grid">
@@ -524,12 +562,13 @@ function compareHtml() {
   const { a, b } = compareSets();
   let result = '<p class="muted">Choisissez deux éléments à comparer.</p>';
   if (a && b) {
-    const sa = describe(a.records.map(r => r.durationMin));
-    const sb = describe(b.records.map(r => r.durationMin));
-    const row = (label, key, signed = true) => `<tr><th scope="row">${label}</th>
-      <td class="num">${key === 'n' ? sa.n : fmtDur(sa[key])}</td>
-      <td class="num">${key === 'n' ? sb.n : fmtDur(sb[key])}</td>
-      <td class="num muted">${key === 'n' ? sb.n - sa.n : fmtDur(sb[key] - sa[key], { signed })}</td></tr>`;
+    const sa = describe(a.records.map(r => r.durationSec));
+    const sb = describe(b.records.map(r => r.durationSec));
+    // Différence calculée sur les valeurs affichées (arrondies ou non), pour rester cohérente avec le tableau.
+    const row = (label, key) => `<tr><th scope="row">${label}</th>
+      <td class="num">${key === 'n' ? sa.n : F(sa[key])}</td>
+      <td class="num">${key === 'n' ? sb.n : F(sb[key])}</td>
+      <td class="num muted">${key === 'n' ? sb.n - sa.n : F(disp(sb[key]) - disp(sa[key]), { signed: true })}</td></tr>`;
     result = `<div class="compare-result">
       <div class="table-wrap">
         <table class="data compare-table">
@@ -599,7 +638,8 @@ function baseScales(t, { xTitle, yTitle, yIsDuration = false, xTicks = {} } = {}
       ticks: {
         color: t.text,
         precision: 0,
-        ...(yIsDuration ? { callback: v => fmtDur(v) } : {}),
+        // Graduations en minutes ; les graduations non entières (durées courtes) sont affichées avec les secondes.
+        ...(yIsDuration ? { callback: v => fmtSec(v * 60, { precise: !Number.isInteger(v) }) } : {}),
       },
       title: yTitle ? { display: true, text: yTitle, color: t.text } : undefined,
     },
@@ -620,8 +660,8 @@ function drawDetailCharts(act, records) {
   const t = chartTheme();
   Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
-  // Histogramme
-  const values = records.map(r => r.durationMin);
+  // Histogramme (axe en minutes, valeurs exactes)
+  const values = records.map(r => r.durationSec / 60);
   const bins = makeBins(values);
   const counts = countInBins(values, bins);
   charts.push(new Chart($('#chart-hist'), {
@@ -652,7 +692,8 @@ function drawDetailCharts(act, records) {
 
   // Évolution : un point par durée, et la ligne d'objectif si définie.
   const points = [...records].sort((a, b) => a.date - b.date).map(r => ({
-    x: r.date.getTime(), y: r.durationMin, person: personName(r.personId), species: speciesLabel(r.species),
+    x: r.date.getTime(), y: r.durationSec / 60, sec: r.durationSec,
+    person: personName(r.personId), species: speciesLabel(r.species),
   }));
   const datasets = [{
     type: 'scatter',
@@ -695,7 +736,7 @@ function drawDetailCharts(act, records) {
           filter: item => item.datasetIndex === 0,
           callbacks: {
             title: items => fmtDate(new Date(items[0].parsed.x)),
-            label: ctx => `${fmtDur(ctx.parsed.y)} · ${ctx.raw.person} · ${ctx.raw.species}`,
+            label: ctx => `${F(ctx.raw.sec)} · ${ctx.raw.person} · ${ctx.raw.species}`,
           },
         },
       },
@@ -719,8 +760,8 @@ function drawCompareChart() {
   if (!canvas || !chartsAvailable(['chart-compare'])) return;
   const t = chartTheme();
   const { a, b } = compareSets();
-  const va = a.records.map(r => r.durationMin);
-  const vb = b.records.map(r => r.durationMin);
+  const va = a.records.map(r => r.durationSec / 60);
+  const vb = b.records.map(r => r.durationSec / 60);
   const bins = makeBins([...va, ...vb]);
   const ds = (label, values, color) => ({
     label,
@@ -805,12 +846,14 @@ function renderSettings() {
       <h2>Personnes</h2>
       ${people.length ? `<div class="table-wrap">
         <table class="data settings-table">
-          <thead><tr><th>Nom</th><th>Rôle</th><th></th></tr></thead>
+          <thead><tr><th>Nom</th><th>Rôle</th><th title="Personne pré-remplie à chaque nouvelle durée">Par défaut</th><th></th></tr></thead>
           <tbody>${people.map(p => `<tr class="${p.archived ? 'archived' : ''}">
             <td><input type="text" data-edit="people" data-field="name" data-id="${esc(p.id)}" value="${esc(p.name)}" aria-label="Nom"></td>
             <td><select data-edit="people" data-field="role" data-id="${esc(p.id)}" aria-label="Rôle">
               ${ROLES.map(r => `<option ${r === p.role ? 'selected' : ''}>${r}</option>`).join('')}
             </select></td>
+            <td class="center"><input type="radio" name="default-person" data-default="1" data-id="${esc(p.id)}"
+              ${p.isDefault ? 'checked' : ''} ${p.archived ? 'disabled' : ''} aria-label="Personne par défaut : ${esc(p.name)}"></td>
             <td class="actions">${archiveBtn('people', p)}</td>
           </tr>`).join('')}</tbody>
         </table>
@@ -900,7 +943,27 @@ function addSettingsItem(form) {
 
 function toggleArchive(col, id) {
   const item = state[col].find(x => x.id === id);
-  if (item) updateItem(col, id, { archived: !item.archived });
+  if (!item) return;
+  const data = { archived: !item.archived };
+  if (col === 'people' && item.isDefault && !item.archived) data.isDefault = false; // une personne archivée n'est plus par défaut
+  updateItem(col, id, data);
+}
+
+// Une seule personne par défaut : elle est pré-remplie à chaque nouvelle durée, sur tous les appareils.
+function setDefaultPerson(id) {
+  for (const p of state.people) {
+    if (p.id === id && !p.isDefault) updateItem('people', p.id, { isDefault: true });
+    else if (p.id !== id && p.isDefault) updateItem('people', p.id, { isDefault: false });
+  }
+  toast(`Personne par défaut : ${personName(id)}`);
+}
+
+// Personne proposée pour une nouvelle durée : celle par défaut, sinon la seule existante, sinon la dernière utilisée.
+function defaultPersonId(people) {
+  const def = people.find(p => p.isDefault);
+  if (def) return def.id;
+  if (people.length === 1) return people[0].id;
+  return people.some(p => p.id === localStorage.lastPersonId) ? localStorage.lastPersonId : '';
 }
 
 function deleteCategory(id) {
@@ -919,8 +982,10 @@ let editing = null;
 $('#species-group').innerHTML = SPECIES.map(s => `<label class="seg">
   <input type="radio" name="species" value="${s.id}"><span>${s.label}</span></label>`).join('');
 
-function openEntry(record = null) {
+// chronoId : ouvre la fenêtre liée à un chronomètre déjà lancé (acte, espèce, personne et temps retrouvés).
+function openEntry(record = null, chronoId = null) {
   editing = record;
+  boundChronoId = null;
   const usage = actUsage();
   const byUse = (a, b) => (usage.get(b.id) ?? 0) - (usage.get(a.id) ?? 0) || byName(a, b);
   // Actes actifs, plus l'acte de la durée modifiée même s'il est archivé.
@@ -942,23 +1007,80 @@ function openEntry(record = null) {
     form.actId.value = record.actId;
     form.personId.value = record.personId;
     setSpecies(record.species);
-    const { h, m } = splitHM(record.durationMin);
-    form.hours.value = h;
-    form.minutes.value = m;
+    fillDuration(record.durationSec);
+    fillPause(record.pauseSec);
     form.date.value = dateKey(record.date);
   } else {
     $('#entry-title').textContent = 'Nouvelle durée';
     form.actId.value = '';
-    form.personId.value = people.some(p => p.id === localStorage.lastPersonId) ? localStorage.lastPersonId : '';
+    form.personId.value = defaultPersonId(people);
     setSpecies(localStorage.lastSpecies ?? '');
     form.hours.value = '';
     form.minutes.value = '';
+    form.seconds.value = '';
+    fillPause(0);
   }
+  chronoResult = null;
+  showPartsInfo(record);
+
+  const c = chronoId ? chronos.find(chronoId) : null;
+  if (c) {
+    boundChronoId = c.id;
+    if (c.form.actId && form.actId.querySelector(`option[value="${CSS.escape(c.form.actId)}"]`)) form.actId.value = c.form.actId;
+    if (c.form.personId && form.personId.querySelector(`option[value="${CSS.escape(c.form.personId)}"]`)) form.personId.value = c.form.personId;
+    setSpecies(c.form.species ?? '');
+    if (c.status === 'stopped') applyChronoResult(c.result);
+  }
+
   $('#date-field').hidden = !record;
   $('#chrono-box').hidden = !!record;
   $('#entry-error').hidden = true;
   updateChronoUi();
   if (!dialog.open) dialog.showModal();
+}
+
+function fillDuration(sec) {
+  const { h, m, s } = splitHMS(sec);
+  form.hours.value = h;
+  form.minutes.value = m;
+  form.seconds.value = s;
+}
+
+// Champ pause : masqué derrière un lien tant qu'il n'y a pas de pause.
+function fillPause(sec) {
+  const has = sec > 0;
+  const { h, m, s } = has ? splitHMS(sec) : { h: '', m: '', s: '' };
+  form.pauseHours.value = h;
+  form.pauseMinutes.value = m;
+  form.pauseSeconds.value = s;
+  $('#pause-field').hidden = !has;
+  $('#show-pause').hidden = has;
+}
+$('#show-pause').addEventListener('click', () => {
+  $('#pause-field').hidden = false;
+  $('#show-pause').hidden = true;
+  form.pauseMinutes.focus();
+});
+
+// Résumé « Partie 1 · Pause · Partie 2 … » sous les champs.
+function showPartsInfo(src) {
+  const info = $('#parts-info');
+  const text = src?.parts?.length > 1 ? partsText(src.parts, src.pauses) : '';
+  info.textContent = text ? `Enregistré en ${src.parts.length} parties : ${text}` : '';
+  info.hidden = !text;
+}
+
+function partsText(parts, pauses = []) {
+  return parts.map((p, i) => `Partie ${i + 1} : ${fmtSec(p)}${i < pauses.length ? ` · pause : ${fmtSec(pauses[i])}` : ''}`).join(' · ');
+}
+
+// Détail affiché dans l'historique sous la durée.
+function durationDetail(r) {
+  if (!r.pauseSec) return '';
+  const total = `total avec pauses : ${fmtSec(r.durationSec + r.pauseSec)}`;
+  return r.parts?.length > 1
+    ? `${partsText(r.parts, r.pauses)} — ${total}`
+    : `pause : ${fmtSec(r.pauseSec)} — ${total}`;
 }
 
 function setSpecies(id) {
@@ -967,8 +1089,16 @@ function setSpecies(id) {
 
 function closeEntry() {
   dialog.close();
-  editing = null;
 }
+// Fermeture (bouton, Échap ou clic à côté) : le chronomètre lié continue, avec l'acte, l'espèce et la personne choisis.
+dialog.addEventListener('close', () => {
+  // L'événement « close » arrive un instant après la fermeture : si la fenêtre a déjà été rouverte, ne rien faire.
+  if (dialog.open) return;
+  saveChronoForm();
+  editing = null;
+  boundChronoId = null;
+  updateChronoUi();
+});
 
 $('#entry-cancel').addEventListener('click', closeEntry);
 dialog.addEventListener('click', e => {
@@ -976,18 +1106,33 @@ dialog.addEventListener('click', e => {
   if (e.target.closest('[data-close]')) closeEntry();
 });
 $('#fab').addEventListener('click', () => openEntry());
-$('#chrono-badge').addEventListener('click', () => openEntry());
+$('#chrono-badges').addEventListener('click', e => {
+  const del = e.target.closest('[data-chrono-del]')?.dataset.chronoDel;
+  if (del) {
+    const c = chronos.find(del);
+    if (c && confirmDeleteChrono(c)) { chronos.remove(del); toast('Chronomètre supprimé'); }
+    return;
+  }
+  const id = e.target.closest('[data-chrono-id]')?.dataset.chronoId;
+  if (id) openEntry(null, id);
+});
+// Acte, espèce et personne choisis sont mémorisés avec le chronomètre lié, pour pouvoir fermer la fenêtre.
+form.addEventListener('change', e => {
+  if (['actId', 'personId', 'species'].includes(e.target.name)) saveChronoForm();
+});
 
 form.addEventListener('submit', e => {
   e.preventDefault();
   const species = form.querySelector('input[name=species]:checked')?.value;
-  const duration = parseHM(form.hours.value, form.minutes.value);
+  const duration = parseHMS(form.hours.value, form.minutes.value, form.seconds.value);
+  const pause = parseHMS(form.pauseHours.value, form.pauseMinutes.value, form.pauseSeconds.value);
   const errors = [];
   if (!form.actId.value) errors.push("l'acte");
   if (!species) errors.push("l'espèce");
   if (!form.personId.value) errors.push('la personne');
   if (duration == null) errors.push('une durée valide (nombres entiers)');
   else if (duration <= 0) errors.push('une durée supérieure à 0');
+  if (pause == null) errors.push('une pause valide (nombres entiers)');
   if (errors.length) {
     const err = $('#entry-error');
     err.textContent = `Veuillez indiquer ${errors.join(', ')}.`;
@@ -995,8 +1140,15 @@ form.addEventListener('submit', e => {
     return;
   }
 
-  const data = { actId: form.actId.value, personId: form.personId.value, species, durationMin: duration };
+  const data = { actId: form.actId.value, personId: form.personId.value, species, durationSec: duration };
+  // Le détail des parties n'est gardé que s'il correspond encore aux totaux saisis
+  // (s'ils ont été corrigés à la main, le détail du chronomètre n'est plus valable).
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const matches = src => src?.parts?.length > 1 && sum(src.parts) === duration && sum(src.pauses ?? []) === pause;
   if (editing) {
+    data.durationMin = deleteField(); // ancien champ en minutes, remplacé par durationSec
+    data.pauseSec = pause > 0 ? pause : deleteField();
+    if (!matches(editing)) Object.assign(data, { parts: deleteField(), pauses: deleteField() });
     const newKey = form.date.value;
     if (newKey && newKey !== dateKey(editing.date)) {
       const [y, m, d] = newKey.split('-').map(Number);
@@ -1005,62 +1157,188 @@ form.addEventListener('submit', e => {
     updateItem('records', editing.id, data);
     toast('Durée modifiée');
   } else {
+    if (pause > 0) data.pauseSec = pause;
+    if (matches(chronoResult)) Object.assign(data, { parts: chronoResult.parts, pauses: chronoResult.pauses });
     addItem('records', { ...data, date: Timestamp.fromDate(new Date()), createdAt: serverTimestamp() });
     localStorage.lastPersonId = data.personId;
     localStorage.lastSpecies = species;
-    toast(`Enregistré : ${actName(data.actId)} · ${fmtDur(duration)}`);
+    toast(`Enregistré : ${actName(data.actId)} · ${fmtSec(duration)}`);
+    // Le chronomètre lié a rempli son rôle : il disparaît des chronomètres en cours.
+    if (boundChronoId) chronos.remove(boundChronoId);
+    boundChronoId = null;
   }
   closeEntry();
 });
 
 // --- Chronomètre : son état est gardé dans le navigateur, il survit à un rechargement de la page ---
 
-const chrono = {
-  get() {
-    try { return JSON.parse(localStorage.chrono) ?? { status: 'idle', startedAt: null, accMs: 0 }; }
-    catch { return { status: 'idle', startedAt: null, accMs: 0 }; }
+// Plusieurs chronomètres peuvent tourner en même temps (ex. un acte en pause pendant qu'on en chronomètre un autre).
+// Chacun : { id, status: 'running'|'paused'|'stopped', parts: [{ s: début ms, e: fin ms ou null }],
+//            form: { actId, species, personId }, result?: { parts, pauses } (après « Arrêter ») }.
+// Les pauses sont les intervalles entre deux parties. Une pause suivie d'« Arrêter » (sans reprise) n'est pas comptée.
+// Un chronomètre arrêté reste dans la liste jusqu'à l'enregistrement de la durée (ou sa remise à zéro).
+const IDLE = { status: 'idle', parts: [], form: {} };
+let chronoResult = null; // détail du chronomètre arrêté, enregistré avec la durée
+let boundChronoId = null; // chronomètre lié à la fenêtre ouverte
+
+const chronos = {
+  all() {
+    try {
+      const list = JSON.parse(localStorage.chronos ?? 'null');
+      if (Array.isArray(list)) return list;
+    } catch { /* données illisibles : on repart de zéro */ }
+    // Ancien chronomètre unique : repris comme premier chronomètre de la liste.
+    const migrated = [];
+    try {
+      const s = JSON.parse(localStorage.chrono ?? 'null');
+      const now = Date.now();
+      if (s && s.status !== 'idle') {
+        const parts = Array.isArray(s.parts) ? s.parts
+          : s.status === 'running' ? [{ s: s.startedAt - s.accMs, e: null }] : [{ s: now - s.accMs, e: now }];
+        migrated.push({ id: now.toString(36), status: s.status, parts, form: {} });
+      }
+    } catch { /* ignoré */ }
+    localStorage.removeItem('chrono');
+    localStorage.chronos = JSON.stringify(migrated);
+    return migrated;
   },
-  set(s) { localStorage.chrono = JSON.stringify(s); updateChronoUi(); },
-  elapsed(s = chrono.get()) { return s.accMs + (s.status === 'running' ? Date.now() - s.startedAt : 0); },
+  save(list) { localStorage.chronos = JSON.stringify(list); updateChronoUi(); },
+  find(id) { return chronos.all().find(c => c.id === id) ?? null; },
+  put(c) {
+    const list = chronos.all();
+    const i = list.findIndex(x => x.id === c.id);
+    if (i >= 0) list[i] = c; else list.push(c);
+    chronos.save(list);
+  },
+  remove(id) { chronos.save(chronos.all().filter(c => c.id !== id)); },
 };
+
+function formSnapshot() {
+  return {
+    actId: form.actId.value,
+    species: form.querySelector('input[name=species]:checked')?.value ?? '',
+    personId: form.personId.value,
+  };
+}
+
+function saveChronoForm() {
+  const c = boundChronoId && chronos.find(boundChronoId);
+  if (c) chronos.put({ ...c, form: formSnapshot() });
+}
+
+function applyChronoResult(result) {
+  chronoResult = result;
+  fillDuration(result.parts.reduce((a, b) => a + b, 0));
+  fillPause(result.pauses.reduce((a, b) => a + b, 0));
+  showPartsInfo(result);
+}
+
+const partMs = p => (p.e ?? Date.now()) - p.s;
+const activeMs = st => st.parts.reduce((a, p) => a + partMs(p), 0);
+const pauseList = st => st.parts.slice(1).map((p, i) => p.s - st.parts[i].e);
 
 $('#chrono-box').addEventListener('click', e => {
   const action = e.target.closest('[data-chrono]')?.dataset.chrono;
   if (!action) return;
-  const s = chrono.get();
-  if (action === 'start' && s.status !== 'running') {
-    chrono.set({ status: 'running', startedAt: Date.now(), accMs: s.accMs });
-  } else if (action === 'pause' && s.status === 'running') {
-    chrono.set({ status: 'paused', startedAt: null, accMs: chrono.elapsed(s) });
-  } else if (action === 'stop') {
-    const minutes = Math.max(1, Math.round(chrono.elapsed(s) / 60000));
-    const { h, m } = splitHM(minutes);
-    form.hours.value = h;
-    form.minutes.value = m;
-    chrono.set({ status: 'idle', startedAt: null, accMs: 0 });
-  } else if (action === 'reset') {
-    if (confirm('Remettre le chronomètre à zéro ?')) chrono.set({ status: 'idle', startedAt: null, accMs: 0 });
+  const now = Date.now();
+  const c = (boundChronoId && chronos.find(boundChronoId)) || null;
+  if (action === 'start') {
+    if (!c) {
+      // Nouveau chronomètre, lié à cette fenêtre.
+      const fresh = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), status: 'running', parts: [{ s: now, e: null }], form: formSnapshot() };
+      boundChronoId = fresh.id;
+      chronos.put(fresh);
+    } else if (c.status !== 'running') {
+      // Reprise après une pause (ou après un « Arrêter » prématuré) : nouvelle partie.
+      if (c.status === 'stopped') { chronoResult = null; showPartsInfo(null); }
+      chronos.put({ ...c, status: 'running', result: undefined, parts: [...c.parts, { s: now, e: null }] });
+    }
+  } else if (action === 'pause' && c?.status === 'running') {
+    const parts = c.parts.map(p => ({ ...p }));
+    parts[parts.length - 1].e = now;
+    chronos.put({ ...c, status: 'paused', parts });
+  } else if (action === 'stop' && c && c.status !== 'stopped') {
+    const parts = c.parts.map(p => ({ ...p }));
+    if (c.status === 'running') parts[parts.length - 1].e = now;
+    // Secondes entières par partie et par pause ; les totaux en sont la somme exacte.
+    const partSecs = parts.map(p => Math.round((p.e - p.s) / 1000));
+    const pauseSecs = pauseList({ parts }).map(ms => Math.round(ms / 1000));
+    if (partSecs.reduce((a, b) => a + b, 0) < 1) partSecs[partSecs.length - 1] = 1;
+    const result = { parts: partSecs, pauses: pauseSecs };
+    chronos.put({ ...c, status: 'stopped', parts, result, form: formSnapshot() });
+    applyChronoResult(result);
+  } else if (action === 'reset' && c) {
+    if (confirmDeleteChrono(c)) {
+      chronos.remove(c.id);
+      boundChronoId = null;
+      chronoResult = null;
+      showPartsInfo(null);
+      fillDuration(0);
+      form.minutes.value = '';
+      fillPause(0);
+    }
   }
 });
 
+function confirmDeleteChrono(c) {
+  return confirm(`Supprimer le chronomètre « ${chronoLabel(c)} » (${fmtClock(activeMs(c))}) ?\nLe temps mesuré sera perdu.`);
+}
+
+function chronoLabel(c) {
+  const act = c.form.actId ? actById(c.form.actId)?.name : null;
+  return act ?? 'Acte non choisi';
+}
+
 function updateChronoUi() {
-  const s = chrono.get();
-  const text = fmtClock(chrono.elapsed(s));
+  const all = chronos.all();
+  const st = (boundChronoId && all.find(c => c.id === boundChronoId)) || IDLE;
+  const text = fmtClock(activeMs(st));
   $('#chrono-display').textContent = text;
-  $('#chrono-display').classList.toggle('running', s.status === 'running');
+  $('#chrono-display').classList.toggle('running', st.status === 'running');
+
+  // Pause en cours
+  const pauseEl = $('#chrono-pause');
+  const last = st.parts[st.parts.length - 1];
+  pauseEl.hidden = st.status !== 'paused';
+  if (st.status === 'paused') pauseEl.textContent = `En pause depuis ${fmtClock(Date.now() - last.e)}`;
+
+  // Liste des parties et des pauses déjà écoulées
+  const list = $('#chrono-parts');
+  const showList = st.parts.length > 1 || st.status === 'paused';
+  list.hidden = !showList;
+  if (showList) {
+    const pauses = pauseList(st);
+    list.innerHTML = st.parts.map((p, i) => `
+      <li><span>Partie ${i + 1}${p.e == null ? ' (en cours)' : ''}</span><span>${fmtClock(partMs(p))}</span></li>
+      ${i < pauses.length ? `<li class="pause"><span>Pause</span><span>${fmtClock(pauses[i])}</span></li>` : ''}`).join('');
+  }
+
   const show = (name, visible) => { $(`[data-chrono=${name}]`).hidden = !visible; };
-  show('start', s.status !== 'running');
-  $('[data-chrono=start]').textContent = s.status === 'paused' ? 'Reprendre' : 'Démarrer';
-  show('pause', s.status === 'running');
-  show('stop', s.status !== 'idle');
-  show('reset', s.status === 'paused');
-  const badge = $('#chrono-badge');
-  badge.hidden = s.status === 'idle';
-  badge.classList.toggle('paused', s.status === 'paused');
-  badge.querySelector('span').textContent = s.status === 'paused' ? `${text} (pause)` : text;
+  show('start', st.status !== 'running');
+  $('[data-chrono=start]').textContent = st.status === 'idle' ? 'Démarrer' : 'Reprendre';
+  show('pause', st.status === 'running');
+  show('stop', st.status === 'running' || st.status === 'paused');
+  show('reset', st.status !== 'idle');
+  $('#chrono-stopped').hidden = st.status !== 'stopped';
+  $('#chrono-tip').hidden = st.status !== 'running' && st.status !== 'paused';
+
+  // Une pastille par chronomètre en cours, dans l'en-tête : un clic rouvre sa fenêtre.
+  // Les boutons ne sont recréés que si la liste change (sinon un clic pendant la mise à jour serait perdu).
+  const suffix = { running: '', paused: ' · pause', stopped: ' · à enregistrer' };
+  const badgeText = c => `⏱ ${chronoLabel(c)} · ${fmtClock(activeMs(c))}${suffix[c.status] ?? ''}`;
+  const box = $('#chrono-badges');
+  const key = all.map(c => `${c.id}:${c.status}`).join('|');
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.innerHTML = all.map(c => `<span class="chrono-badge ${c.status}">
+      <button type="button" class="chip-open" data-chrono-id="${esc(c.id)}" title="Ouvrir ce chronomètre"></button>
+      <button type="button" class="chip-x" data-chrono-del="${esc(c.id)}" title="Supprimer ce chronomètre" aria-label="Supprimer ce chronomètre">×</button>
+    </span>`).join('');
+  }
+  all.forEach((c, i) => { box.children[i].querySelector('.chip-open').textContent = badgeText(c); });
 }
 setInterval(updateChronoUi, 1000);
-window.addEventListener('storage', e => { if (e.key === 'chrono') updateChronoUi(); });
+window.addEventListener('storage', e => { if (e.key === 'chronos') updateChronoUi(); });
 
 // ---------------------------------------------------------------------------
 // Divers : messages, installation, hors ligne

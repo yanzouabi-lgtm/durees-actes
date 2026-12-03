@@ -10,6 +10,30 @@ export function fmtDur(min, { signed = false } = {}) {
   return sign + (h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`);
 }
 
+const pad2 = n => String(n).padStart(2, '0');
+
+// Arrondi à la minute supérieure, en secondes (la petite marge évite 1200,0000001 s -> 21 min).
+export const ceilMinute = sec => Math.ceil(sec / 60 - 1e-9) * 60;
+
+// Durée en secondes.
+// precise: "12 min 05 s", "1 h 05 min 12 s", "45 s" ; sinon arrondi à la minute supérieure : "13 min", "1 h 06".
+// signed: ajoute "+" aux valeurs positives.
+export function fmtSec(sec, { precise = true, signed = false } = {}) {
+  if (sec == null || Number.isNaN(sec)) return '—';
+  const abs = Math.abs(sec);
+  const s = precise ? Math.round(abs) : ceilMinute(abs);
+  const sign = sec < 0 && s > 0 ? '−' : signed && s > 0 ? '+' : '';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  const r = s % 60;
+  let out;
+  if (!precise) out = h ? `${h} h ${pad2(m)}` : `${m} min`;
+  else if (h) out = `${h} h ${pad2(m)} min ${pad2(r)} s`;
+  else if (m) out = `${m} min ${pad2(r)} s`;
+  else out = `${r} s`;
+  return sign + out;
+}
+
 // Intervalle de durées pour les étiquettes d'histogramme.
 export function fmtRange(lo, hi) {
   if (hi <= 60) return `${lo}–${hi} min`;
@@ -28,6 +52,22 @@ export function splitHM(total) {
   if (total == null) return { h: '', m: '' };
   const h = Math.floor(total / 60);
   return { h: h ? String(h) : '', m: String(total % 60) };
+}
+
+// Lit les champs heures/minutes/secondes (vides = 0). Renvoie un nombre de secondes ou null si invalide.
+export function parseHMS(hStr, mStr, sStr) {
+  const read = v => (v.trim() === '' ? 0 : Number(v));
+  const [h, m, s] = [read(hStr), read(mStr), read(sStr)];
+  if (![h, m, s].every(x => Number.isInteger(x) && x >= 0)) return null;
+  return h * 3600 + m * 60 + s;
+}
+
+// Secondes -> champs du formulaire (heures et secondes laissées vides si nulles).
+export function splitHMS(total) {
+  const h = Math.floor(total / 3600);
+  const m = Math.floor(total / 60) % 60;
+  const s = total % 60;
+  return { h: h ? String(h) : '', m: String(m), s: s ? String(s) : '' };
 }
 
 export function fmtDate(d) {

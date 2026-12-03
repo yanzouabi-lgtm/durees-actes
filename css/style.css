@@ -127,14 +127,22 @@ input:focus-visible, select:focus-visible, button:focus-visible, tr.clickable:fo
 }
 .topbar nav a:hover { background: var(--surface-2); }
 .topbar nav a.active { background: var(--accent-soft); color: var(--accent); }
+.chrono-badges { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0.4rem; justify-content: flex-end; }
 .chrono-badge {
-  margin-left: auto;
-  border: none; border-radius: 999px; cursor: pointer;
-  padding: 0.35rem 0.9rem;
-  background: var(--accent); color: #fff; font-weight: 600;
+  display: inline-flex; align-items: center;
+  border: 1px solid var(--accent); border-radius: 999px;
+  background: var(--accent); color: #fff; font-weight: 600; font-size: 0.9rem;
   font-variant-numeric: tabular-nums;
 }
-.chrono-badge.paused { background: var(--surface-2); color: var(--text-primary); }
+.chrono-badge button { border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
+.chrono-badge .chip-open { padding: 0.3rem 0.4rem 0.3rem 0.85rem; }
+.chrono-badge .chip-x {
+  width: 26px; height: 26px; margin-right: 2px; border-radius: 50%;
+  font-size: 1.1rem; line-height: 1; opacity: 0.75;
+}
+.chrono-badge .chip-x:hover { opacity: 1; background: rgba(0, 0, 0, 0.15); }
+.chrono-badge.paused { background: var(--surface-2); color: var(--text-primary); border-color: var(--axis); }
+.chrono-badge.stopped { background: var(--surface); color: var(--accent); }
 
 /* ---------- Mise en page ---------- */
 main { max-width: 1200px; margin: 0 auto; padding: 1.5rem 1.5rem 6rem; }
@@ -209,7 +217,9 @@ tr.archived { opacity: 0.55; }
 .add-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 1rem; }
 .add-form input[type=text] { flex: 1 1 200px; }
 .duration-inputs { display: inline-flex; align-items: center; gap: 0.35rem; }
-.duration-inputs input { width: 5.5rem; text-align: right; font-size: 1.1rem; }
+.duration-inputs input { width: 4.8rem; text-align: right; font-size: 1.1rem; }
+.toggle { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; user-select: none; }
+.toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
 .duration-inputs.small input { width: 4.2rem; font-size: 0.95rem; }
 
 /* ---------- Bouton + flottant ---------- */
@@ -250,6 +260,19 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .chrono-display { font-size: 2.2rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .chrono-display.running { color: var(--accent); }
 .chrono-buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: center; }
+.chrono-pause { color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.chrono-parts {
+  margin: 0; padding: 0; list-style: none; width: 100%;
+  font-size: 0.85rem; color: var(--text-secondary); font-variant-numeric: tabular-nums;
+}
+.chrono-parts li { display: flex; justify-content: space-between; padding: 0.15rem 0.25rem; border-bottom: 1px solid var(--grid); }
+.chrono-parts li.pause { font-style: italic; }
+.link-btn {
+  align-self: flex-start; border: none; background: none; padding: 0;
+  color: var(--accent); cursor: pointer; font-size: 0.9rem;
+}
+.link-btn:hover { text-decoration: underline; }
+.duration-detail { font-size: 0.8rem; font-weight: 400; color: var(--text-secondary); white-space: normal; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 
 /* ---------- Message temporaire ---------- */

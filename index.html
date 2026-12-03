@@ -33,7 +33,7 @@
         <a href="#stats" data-route="stats">Statistiques</a>
         <a href="#reglages" data-route="reglages">Réglages</a>
       </nav>
-      <button id="chrono-badge" class="chrono-badge" type="button" hidden title="Chronomètre en cours : cliquer pour ouvrir">⏱ <span></span></button>
+      <div id="chrono-badges" class="chrono-badges" aria-label="Chronomètres en cours"></div>
     </header>
     <main id="view"></main>
     <button id="fab" class="fab" type="button" aria-label="Nouvelle durée" title="Nouvelle durée">+</button>
@@ -61,23 +61,44 @@
 
       <div class="chrono" id="chrono-box">
         <div class="chrono-display" id="chrono-display">00:00:00</div>
+        <div class="chrono-pause" id="chrono-pause" hidden></div>
+        <ol class="chrono-parts" id="chrono-parts" hidden></ol>
+        <p class="hint" id="chrono-stopped" hidden>Chronomètre arrêté : vérifiez la durée ci-dessous puis cliquez sur Enregistrer.</p>
+        <p class="hint" id="chrono-tip">Vous pouvez fermer cette fenêtre pendant que le chronomètre tourne ou est en pause :
+          il reste accessible en haut de la page, et vous pouvez chronométrer un autre acte en attendant.</p>
         <div class="chrono-buttons">
           <button type="button" class="btn" data-chrono="start">Démarrer</button>
           <button type="button" class="btn" data-chrono="pause">Pause</button>
           <button type="button" class="btn primary" data-chrono="stop">Arrêter</button>
-          <button type="button" class="btn ghost" data-chrono="reset">Remettre à zéro</button>
+          <button type="button" class="btn ghost danger" data-chrono="reset">Supprimer ce chrono</button>
         </div>
       </div>
 
       <div class="field">
-        <span>Durée</span>
+        <span>Durée <small class="muted">(temps effectif, sans les pauses)</small></span>
         <div class="duration-inputs">
           <input type="number" name="hours" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Heures">
           <span>h</span>
           <input type="number" name="minutes" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Minutes">
           <span>min</span>
+          <input type="number" name="seconds" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Secondes">
+          <span>s</span>
         </div>
       </div>
+
+      <button type="button" class="link-btn" id="show-pause">+ Ajouter un temps de pause</button>
+      <div class="field" id="pause-field" hidden>
+        <span>Pause <small class="muted">(non comptée dans la durée)</small></span>
+        <div class="duration-inputs">
+          <input type="number" name="pauseHours" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Heures de pause">
+          <span>h</span>
+          <input type="number" name="pauseMinutes" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Minutes de pause">
+          <span>min</span>
+          <input type="number" name="pauseSeconds" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Secondes de pause">
+          <span>s</span>
+        </div>
+      </div>
+      <p class="hint" id="parts-info" hidden></p>
 
       <label class="field" id="date-field" hidden>
         <span>Date</span>
@@ -87,7 +108,7 @@
       <p class="error" id="entry-error" hidden></p>
 
       <div class="dialog-actions">
-        <button type="button" class="btn ghost" id="entry-cancel">Annuler</button>
+        <button type="button" class="btn ghost" id="entry-cancel">Fermer</button>
         <button type="submit" class="btn primary">Enregistrer</button>
       </div>
     </form>

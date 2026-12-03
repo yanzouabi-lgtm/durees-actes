@@ -16,12 +16,23 @@ L'utilisateur est vétérinaire et débutant en code : expliquer les étapes hor
 ## Modèle de données (`users/{uid}/…`)
 - `categories` : `{ name, order }` (départ : consultation, chirurgie, preop).
 - `acts` : `{ name, categoryId, targetMin|null, archived }`.
-- `people` : `{ name, role: 'Vétérinaire'|'ASV', archived }`.
-- `records` : `{ actId, personId, species: 'chien'|'chat'|'lapin', durationMin, date: Timestamp, createdAt }`.
+- `people` : `{ name, role: 'Vétérinaire'|'ASV', archived, isDefault }` (une seule `isDefault: true`).
+- `records` : `{ actId, personId, species: 'chien'|'chat'|'lapin', durationSec, pauseSec?, parts?, pauses?, date: Timestamp, createdAt }`.
+  `durationSec` = temps effectif (sans pauses), base de toutes les statistiques. `pauseSec` = total des pauses.
+  `parts` / `pauses` = secondes de chaque partie et de chaque pause (chronomètre, seulement si ≥ 2 parties) ;
+  supprimés si l'utilisateur corrige ensuite la durée ou la pause à la main (le détail ne serait plus juste).
+  Les toutes premières durées ont `durationMin` (minutes) au lieu de `durationSec` : converties à la lecture
+  (`app.js`, écoute de `records`) ; une modification remplace `durationMin` par `durationSec`.
 
 ## Choix validés avec l'utilisateur
 - Un seul compte ; chaque durée est attribuée à une personne (vétérinaire ou ASV).
-- Durée saisie en **heures + minutes** (heures vides = 0) ou au chronomètre ; date automatique, non demandée.
+- Durée saisie en **heures + minutes + secondes** (champs vides = 0) ou au chronomètre ; enregistrée à la seconde ;
+  date automatique, non demandée.
+- Statistiques : case « Afficher les secondes ». Décochée, chaque statistique (calculée sur les secondes exactes)
+  est affichée **arrondie à la minute supérieure** (jamais inférieure). Choix mémorisé dans le navigateur.
+- Chronomètres multiples (`localStorage.chronos`, propres à chaque navigateur) : chacun garde acte/espèce/personne,
+  ses parties et pauses ; pastilles dans l'en-tête ; un chrono arrêté reste « à enregistrer » jusqu'à l'enregistrement.
+- Personne par défaut (Réglages > Personnes) pré-remplie à chaque nouvelle durée : c'est l'utilisateur (Yanis ZOUABI).
 - Espèces : liste fixe Chien, Chat, Lapin.
 - Aucun nom de client ou d'animal stocké.
 - Archiver plutôt que supprimer les actes et les personnes (l'historique reste intact).
