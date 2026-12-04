@@ -87,6 +87,9 @@ git push
 ## Utilisation
 
 - **Bouton +** (en bas à droite, sur toutes les pages) : nouvelle durée.
+  - **Acte** : tapez quelques lettres (ex. « ovar », « chir cha ») et la liste se filtre au fur et à mesure,
+    sans tenir compte des accents ni des majuscules ; le nom de la catégorie compte aussi.
+    Flèches ↑ ↓ puis Entrée, ou clic, pour choisir. La flèche ▾ affiche tous les actes.
   - Saisie en heures, minutes et secondes (un champ vide compte pour 0).
   - Ou bien le **chronomètre** : Démarrer, puis Arrêter remplit la durée à la seconde près.
   - **Pause** (ex. attente d'un résultat de prise de sang) : bouton Pause, puis Reprendre.

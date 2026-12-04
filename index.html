@@ -43,10 +43,18 @@
     <form id="entry-form" novalidate>
       <h2 id="entry-title">Nouvelle durée</h2>
 
-      <label class="field">
-        <span>Acte</span>
-        <select name="actId"></select>
-      </label>
+      <div class="field">
+        <label for="act-search">Acte</label>
+        <div class="combo">
+          <input type="text" id="act-search" role="combobox" autocomplete="off" spellcheck="false"
+            aria-autocomplete="list" aria-expanded="false" aria-controls="act-list"
+            placeholder="Tapez pour chercher un acte…">
+          <button type="button" class="combo-toggle" id="act-toggle" tabindex="-1" aria-label="Afficher tous les actes">▾</button>
+        </div>
+        <ul class="combo-list" id="act-list" role="listbox" aria-label="Actes" hidden></ul>
+        <!-- Valeur réellement enregistrée : la liste ci-dessus ne fait que la choisir. -->
+        <select name="actId" hidden tabindex="-1" aria-hidden="true"></select>
+      </div>
 
       <fieldset class="field">
         <legend>Espèce</legend>

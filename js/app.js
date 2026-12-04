@@ -996,6 +996,8 @@ function openEntry(record = null, chronoId = null) {
   form.actId.innerHTML = '<option value="">— Choisir un acte —</option>'
     + (frequent.length ? `<optgroup label="Les plus fréquents">${frequent.map(opt).join('')}</optgroup>` : '')
     + groups.map(g => `<optgroup label="${esc(g.category.name)}">${g.acts.map(opt).join('')}</optgroup>`).join('');
+  actChoices = { frequent, groups };
+  closeActList();
 
   const people = state.people.filter(p => !p.archived || p.id === record?.personId).sort(byName);
   form.personId.innerHTML = '<option value="">— Choisir —</option>'
@@ -1032,6 +1034,7 @@ function openEntry(record = null, chronoId = null) {
     if (c.status === 'stopped') applyChronoResult(c.result);
   }
 
+  syncActSearch();
   $('#date-field').hidden = !record;
   $('#chrono-box').hidden = !!record;
   $('#entry-error').hidden = true;
@@ -1086,6 +1089,172 @@ function durationDetail(r) {
 function setSpecies(id) {
   form.querySelectorAll('input[name=species]').forEach(r => { r.checked = r.value === id; });
 }
+
+// ---------- Choix de l'acte avec recherche ----------
+// Le <select name="actId"> caché garde la valeur enregistrée ; ce champ texte sert à la choisir.
+// Chaque mot tapé doit se trouver dans le nom de l'acte ou de sa catégorie (sans tenir compte des accents ni des majuscules).
+const actSearch = $('#act-search');
+const actList = $('#act-list');
+let actChoices = { frequent: [], groups: [] };
+let actItems = []; // actes affichés dans la liste, dans l'ordre
+let actActive = -1; // index de l'acte surligné (flèches du clavier)
+
+const fold = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// Nom de l'acte avec les parties trouvées en <mark>.
+function highlight(text, words) {
+  let folded = '';
+  const map = []; // position dans folded -> position dans text
+  [...text].forEach((ch, i) => { for (const c of fold(ch)) { folded += c; map.push(i); } });
+  const hit = new Array(text.length).fill(false);
+  for (const w of words) {
+    for (let p = folded.indexOf(w); p !== -1; p = folded.indexOf(w, p + 1)) {
+      for (let k = p; k < p + w.length; k++) hit[map[k]] = true;
+    }
+  }
+  return [...text].map((ch, i) => {
+    const open = hit[i] && !hit[i - 1] ? '<mark>' : '';
+    const close = hit[i] && !hit[i + 1] ? '</mark>' : '';
+    return open + esc(ch) + close;
+  }).join('');
+}
+
+function actQuery() {
+  const v = actSearch.value.trim();
+  // Le nom de l'acte déjà choisi n'est pas une recherche : on montre alors toute la liste.
+  if (!v || v === actById(form.actId.value)?.name) return [];
+  return fold(v).split(/\s+/).filter(Boolean);
+}
+
+function renderActList() {
+  const words = actQuery();
+  const sections = words.length
+    ? actChoices.groups.map(g => ({
+        label: g.category.name,
+        acts: g.acts.filter(a => {
+          const text = fold(`${a.name} ${g.category.name}`);
+          return words.every(w => text.includes(w));
+        }),
+      })).filter(s => s.acts.length)
+    : [
+        ...(actChoices.frequent.length ? [{ label: 'Les plus fréquents', acts: actChoices.frequent }] : []),
+        ...actChoices.groups.map(g => ({ label: g.category.name, acts: g.acts })),
+      ];
+  actItems = [];
+  let html = '';
+  for (const s of sections) {
+    html += `<li class="combo-group" role="presentation">${esc(s.label)}</li>`;
+    for (const a of s.acts) {
+      const i = actItems.push(a) - 1;
+      html += `<li class="combo-option" role="option" id="act-opt-${i}" data-index="${i}"
+        aria-selected="${a.id === form.actId.value}">${words.length ? highlight(a.name, words) : esc(a.name)}</li>`;
+    }
+  }
+  actList.innerHTML = html || '<li class="combo-empty" role="presentation">Aucun acte trouvé</li>';
+  // En recherche, le premier résultat est surligné : Entrée le choisit.
+  setActActive(words.length ? (actItems.length ? 0 : -1) : actItems.findIndex(a => a.id === form.actId.value));
+  actList.hidden = false;
+  actSearch.setAttribute('aria-expanded', 'true');
+  positionActList();
+  setActActive(actActive); // remet l'acte surligné en vue une fois la liste à sa taille
+}
+
+// La liste s'affiche par-dessus la fenêtre (comme un menu déroulant classique), sous le champ,
+// aussi haute que l'écran le permet ; s'il n'y a pas la place en dessous, elle s'ouvre au-dessus.
+function positionActList() {
+  if (actList.hidden) return;
+  const r = actSearch.getBoundingClientRect();
+  const margin = 8;
+  const below = innerHeight - r.bottom - margin;
+  const above = r.top - margin;
+  const up = below < 220 && above > below;
+  const room = up ? above : below;
+  Object.assign(actList.style, {
+    left: `${r.left}px`,
+    width: `${r.width}px`,
+    maxHeight: `${Math.max(120, room - 4)}px`,
+    top: up ? '' : `${r.bottom + 4}px`,
+    bottom: up ? `${innerHeight - r.top + 4}px` : '',
+  });
+}
+addEventListener('resize', positionActList);
+dialog.addEventListener('scroll', positionActList);
+
+function setActActive(i) {
+  actActive = i;
+  actList.querySelectorAll('.combo-option').forEach(li => li.classList.toggle('active', +li.dataset.index === i));
+  const li = i >= 0 ? $(`#act-opt-${i}`) : null;
+  if (li) { actSearch.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
+  else actSearch.removeAttribute('aria-activedescendant');
+}
+
+function closeActList() {
+  actList.hidden = true;
+  actActive = -1;
+  actSearch.setAttribute('aria-expanded', 'false');
+  actSearch.removeAttribute('aria-activedescendant');
+}
+
+// Affiche dans le champ le nom de l'acte choisi.
+function syncActSearch() {
+  actSearch.value = actById(form.actId.value)?.name ?? '';
+}
+
+function chooseAct(id) {
+  const changed = form.actId.value !== id;
+  form.actId.value = id;
+  syncActSearch();
+  closeActList();
+  if (changed) form.actId.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+actSearch.addEventListener('input', renderActList);let actFocusedBefore = false;
+actSearch.addEventListener('mousedown', () => { actFocusedBefore = document.activeElement === actSearch; });
+actSearch.addEventListener('click', () => {
+  // Premier clic : sélectionne le texte, pour que la frappe remplace l'acte affiché.
+  if (!actFocusedBefore) actSearch.select();
+  if (actList.hidden) renderActList();
+});
+actSearch.addEventListener('keydown', e => {
+  const open = !actList.hidden;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!open) return renderActList();
+    if (!actItems.length) return;
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    setActActive(actActive < 0 ? (step > 0 ? 0 : actItems.length - 1) : (actActive + step + actItems.length) % actItems.length);
+  } else if (e.key === 'Enter') {
+    e.preventDefault(); // ne pas enregistrer le formulaire
+    if (open && actActive >= 0) chooseAct(actItems[actActive].id);
+  } else if (e.key === 'Escape' && open) {
+    e.preventDefault(); // ferme la liste, pas la fenêtre
+    e.stopPropagation();
+    closeActList();
+    syncActSearch();
+  } else if (e.key === 'Tab' && open && actActive >= 0 && actQuery().length) {
+    chooseAct(actItems[actActive].id);
+  }
+});
+actSearch.addEventListener('blur', () => {
+  closeActList();
+  if (!actSearch.value.trim()) {
+    if (form.actId.value) chooseAct('');
+  } else {
+    syncActSearch(); // texte incomplet : on remet l'acte choisi (ou rien)
+  }
+});
+// mousedown sans effet par défaut : le champ garde le focus pendant le clic dans la liste.
+actList.addEventListener('mousedown', e => e.preventDefault());
+actList.addEventListener('click', e => {
+  const li = e.target.closest('.combo-option');
+  if (li) chooseAct(actItems[+li.dataset.index].id);
+});
+$('#act-toggle').addEventListener('mousedown', e => e.preventDefault());
+$('#act-toggle').addEventListener('click', () => {
+  if (!actList.hidden) return closeActList();
+  actSearch.focus();
+  renderActList();
+});
 
 function closeEntry() {
   dialog.close();

@@ -12,8 +12,11 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (!CACHED_ORIGINS.includes(url.origin)) return;
+  // Fichiers du site : toujours redemander au serveur s'ils ont changé (sinon le navigateur
+  // peut garder une ancienne version quelques minutes après une mise à jour).
+  const own = url.origin === self.location.origin;
   e.respondWith(
-    fetch(req)
+    fetch(req, own ? { cache: 'no-cache' } : undefined)
       .then(res => {
         if (res.ok) {
           const copy = res.clone();

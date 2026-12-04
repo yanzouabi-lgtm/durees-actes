@@ -244,6 +244,34 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .field { display: flex; flex-direction: column; gap: 0.3rem; border: none; padding: 0; margin: 0; }
 .field > span, .field > legend { font-weight: 600; font-size: 0.9rem; padding: 0; margin-bottom: 0.3rem; }
 .field select { width: 100%; }
+.field > label { font-weight: 600; font-size: 0.9rem; margin-bottom: 0.3rem; }
+
+/* Champ de recherche de l'acte */
+.combo { position: relative; }
+.combo input { width: 100%; padding-right: 2.2rem; }
+.combo-toggle {
+  position: absolute; right: 1px; top: 1px; bottom: 1px; width: 2rem;
+  border: none; background: none; color: var(--text-secondary); cursor: pointer; border-radius: 0 8px 8px 0;
+}
+.combo-toggle:hover { background: var(--surface-2); }
+.combo-list {
+  position: fixed; z-index: 10; /* par-dessus le reste de la fenêtre, sans la décaler */
+  list-style: none; margin: 0; padding: 0.25rem 0;
+  overflow-y: auto;
+  border: 1px solid var(--axis); border-radius: 8px; background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.combo-group {
+  padding: 0.55rem 0.75rem 0.2rem; font-size: 0.8rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-primary);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.combo-option { padding: 0.45rem 0.75rem 0.45rem 1.1rem; cursor: pointer; }
+.combo-option:hover { background: var(--surface-2); }
+.combo-option.active { background: var(--accent-soft); }
+.combo-option[aria-selected=true] { font-weight: 600; color: var(--accent); }
+.combo-option mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; }
+.combo-empty { padding: 0.5rem 0.75rem; color: var(--text-secondary); }
 .segmented { display: flex; gap: 0.5rem; }
 .seg { flex: 1; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }

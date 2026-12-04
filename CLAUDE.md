@@ -33,6 +33,8 @@ L'utilisateur est vétérinaire et débutant en code : expliquer les étapes hor
 - Chronomètres multiples (`localStorage.chronos`, propres à chaque navigateur) : chacun garde acte/espèce/personne,
   ses parties et pauses ; pastilles dans l'en-tête ; un chrono arrêté reste « à enregistrer » jusqu'à l'enregistrement.
 - Personne par défaut (Réglages > Personnes) pré-remplie à chaque nouvelle durée : c'est l'utilisateur (Yanis ZOUABI).
+- Choix de l'acte : champ de recherche qui filtre au fur et à mesure (mots dans le nom de l'acte ou de sa catégorie,
+  accents et majuscules ignorés) ; la valeur reste dans un `<select name="actId">` caché.
 - Espèces : liste fixe Chien, Chat, Lapin.
 - Aucun nom de client ou d'animal stocké.
 - Archiver plutôt que supprimer les actes et les personnes (l'historique reste intact).
