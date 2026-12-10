@@ -40,6 +40,7 @@ const state = {
   historyLimit: HISTORY_PAGE,
   selectedActId: null, // acte (ou « acte/étape ») dont le détail est affiché dans Statistiques
   openSteps: new Set(), // actes dont les étapes sont dépliées dans Réglages
+  openCats: new Set(), // catégories dépliées dans Réglages > Actes (toutes repliées à chaque arrivée sur la page)
   compare: { type: 'acts', a: '', b: '', actId: '' },
   // Statistiques : à la seconde près, ou arrondies à la minute supérieure. Choix mémorisé dans le navigateur.
   precise: localStorage.precise !== '0',
@@ -251,7 +252,13 @@ function start() {
 
 function route() {
   const r = location.hash.slice(1);
+  const prev = state.route;
   state.route = ['historique', 'stats', 'reglages'].includes(r) ? r : 'historique';
+  // En revenant sur Réglages, toutes les catégories d'actes (et les étapes) sont à nouveau repliées.
+  if (state.route === 'reglages' && prev !== 'reglages') {
+    state.openCats.clear();
+    state.openSteps.clear();
+  }
   document.querySelectorAll('.topbar nav a').forEach(a => {
     a.classList.toggle('active', a.dataset.route === state.route);
   });
@@ -364,6 +371,10 @@ view.addEventListener('click', e => {
     case 'delete-category': deleteCategory(id); break;
     case 'toggle-steps':
       if (state.openSteps.has(id)) state.openSteps.delete(id); else state.openSteps.add(id);
+      renderView(true);
+      break;
+    case 'toggle-cat':
+      if (state.openCats.has(id)) state.openCats.delete(id); else state.openCats.add(id);
       renderView(true);
       break;
     case 'step-up': moveStep(id, btn.dataset.step, -1); break;
@@ -922,8 +933,14 @@ function renderSettings() {
         <table class="data settings-table">
           <thead><tr><th>Nom</th><th>Catégorie</th><th>Objectif de durée</th><th title="Parties de l'acte faites par des personnes différentes">Étapes</th><th class="num">Mesures</th><th></th></tr></thead>
           <tbody>
-            ${actGroups.map(g => `<tr class="group"><th colspan="6">${esc(g.category.name)}</th></tr>
-              ${g.acts.map(a => {
+            ${actGroups.map(g => {
+              const catOpen = state.openCats.has(g.category.id);
+              return `<tr class="group"><th colspan="6">
+                <button type="button" class="group-toggle" data-action="toggle-cat" data-id="${esc(g.category.id)}" aria-expanded="${catOpen}">
+                  <span class="chevron">${catOpen ? '▾' : '▸'}</span> ${esc(g.category.name)}
+                  <span class="group-count">${g.acts.length} acte${g.acts.length > 1 ? 's' : ''}</span>
+                </button></th></tr>
+              ${!catOpen ? '' : g.acts.map(a => {
                 const open = state.openSteps.has(a.id);
                 const n = activeSteps(a).length;
                 return `<tr class="${a.archived ? 'archived' : ''}">
@@ -936,7 +953,8 @@ function renderSettings() {
                 <td class="actions">${archiveBtn('acts', a)}</td>
               </tr>
               ${open ? `<tr class="steps-row"><td colspan="6">${stepsEditorHtml(a)}</td></tr>` : ''}`;
-              }).join('')}`).join('')}
+              }).join('')}`;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -1123,6 +1141,7 @@ function addSettingsItem(form) {
     const t = readTarget(String(fd.get('targetH') ?? ''), String(fd.get('targetM') ?? ''));
     if (!t.ok) { toast('Objectif invalide : nombres entiers positifs uniquement.', true); return; }
     addItem('acts', { name, categoryId: fd.get('categoryId'), targetMin: t.value, archived: false });
+    state.openCats.add(fd.get('categoryId'));
   } else if (col === 'people') {
     addItem('people', { name, role: fd.get('role'), archived: false });
   } else if (col === 'categories') {

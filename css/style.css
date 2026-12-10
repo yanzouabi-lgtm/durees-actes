@@ -352,3 +352,14 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
   .hide-mobile { display: none; }
   table.data th, table.data td { padding: 0.5rem; }
 }
+
+/* Catégories repliables (Réglages > Actes) */
+.group-toggle {
+  display: flex; align-items: center; gap: 0.5rem; width: 100%;
+  border: none; background: none; padding: 0; cursor: pointer; text-align: left;
+  font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit;
+}
+.group-toggle:hover { color: var(--text-primary); }
+.group-toggle .chevron { width: 1em; font-size: 0.9rem; }
+.group-count { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+tr.group:has(.group-toggle):hover th { background: var(--grid); }
