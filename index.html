@@ -61,13 +61,22 @@
         <div class="segmented" id="species-group"></div>
       </fieldset>
 
-      <label class="field">
+      <label class="field" id="person-field">
         <span>Personne</span>
         <select name="personId"></select>
       </label>
       <p id="no-person" class="hint" hidden>Aucune personne enregistrée : ajoutez-en dans <a href="#reglages" data-close>Réglages</a>.</p>
 
+      <!-- Acte à étapes : une durée et une personne par étape (remplace les champs Personne et Durée). -->
+      <div class="field" id="steps-field" hidden>
+        <label class="toggle"><input type="checkbox" id="steps-toggle"> Détailler par étape</label>
+        <p class="hint" id="steps-note" hidden></p>
+        <div id="steps-inputs" class="steps-inputs"></div>
+        <p class="steps-total" id="steps-total"></p>
+      </div>
+
       <div class="chrono" id="chrono-box">
+        <div class="chrono-step" id="chrono-step" hidden></div>
         <div class="chrono-display" id="chrono-display">00:00:00</div>
         <div class="chrono-pause" id="chrono-pause" hidden></div>
         <ol class="chrono-parts" id="chrono-parts" hidden></ol>
@@ -77,12 +86,13 @@
         <div class="chrono-buttons">
           <button type="button" class="btn" data-chrono="start">Démarrer</button>
           <button type="button" class="btn" data-chrono="pause">Pause</button>
+          <button type="button" class="btn" data-chrono="next">Étape suivante</button>
           <button type="button" class="btn primary" data-chrono="stop">Arrêter</button>
           <button type="button" class="btn ghost danger" data-chrono="reset">Supprimer ce chrono</button>
         </div>
       </div>
 
-      <div class="field">
+      <div class="field" id="duration-field">
         <span>Durée <small class="muted">(temps effectif, sans les pauses)</small></span>
         <div class="duration-inputs">
           <input type="number" name="hours" min="0" step="1" inputmode="numeric" placeholder="0" aria-label="Heures">

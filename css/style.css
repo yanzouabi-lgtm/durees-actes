@@ -209,6 +209,9 @@ tr.archived { opacity: 0.55; }
 .chart-card figcaption { font-weight: 600; margin-bottom: 0.5rem; }
 .chart-box { position: relative; height: 280px; }
 .compare-result { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; align-items: start; }
+tr.step-row th { padding-left: 1.75rem; font-weight: 400; color: var(--text-secondary); }
+tr.step-row td { color: var(--text-secondary); }
+.sub-title { font-size: 0.95rem; margin: 0.5rem 0 0; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 0.4rem; }
 .swatch.s1 { background: var(--series-1); }
 .swatch.s2 { background: var(--series-2); }
@@ -221,6 +224,29 @@ tr.archived { opacity: 0.55; }
 .toggle { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; user-select: none; }
 .toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
 .duration-inputs.small input { width: 4.2rem; font-size: 0.95rem; }
+tr.steps-row > td { background: var(--surface-2); white-space: normal; }
+.steps-editor .hint { margin-top: 0; }
+.steps-list { margin: 0; padding-left: 1.5rem; display: flex; flex-direction: column; gap: 0.4rem; }
+.steps-list li { padding-left: 0.25rem; }
+.steps-list li > * { vertical-align: middle; }
+.steps-list input[type=text] { width: 260px; max-width: 100%; }
+.steps-list li.archived { opacity: 0.55; }
+.step-buttons { display: inline-flex; align-items: center; gap: 0.15rem; }
+.icon-btn:disabled { opacity: 0.3; cursor: default; }
+
+/* Saisie par étape */
+.steps-inputs { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.4rem; }
+.step-entry { border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.7rem; }
+.step-entry-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem; }
+.step-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.5rem; height: 1.5rem; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent); font-size: 0.8rem; font-weight: 700;
+}
+.step-entry-body { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.step-entry-body select { flex: 1 1 160px; }
+.steps-total { margin: 0.2rem 0 0; font-weight: 600; text-align: right; }
+.chrono-step { font-weight: 600; color: var(--accent); text-align: center; }
 
 /* ---------- Bouton + flottant ---------- */
 .fab {

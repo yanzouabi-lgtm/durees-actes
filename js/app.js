@@ -38,7 +38,8 @@ const state = {
   route: 'historique',
   filters: { period: 'all', from: '', to: '', categoryId: '', actId: '', species: '', personId: '' },
   historyLimit: HISTORY_PAGE,
-  selectedActId: null,
+  selectedActId: null, // acte (ou « acte/étape ») dont le détail est affiché dans Statistiques
+  openSteps: new Set(), // actes dont les étapes sont dépliées dans Réglages
   compare: { type: 'acts', a: '', b: '', actId: '' },
   // Statistiques : à la seconde près, ou arrondies à la minute supérieure. Choix mémorisé dans le navigateur.
   precise: localStorage.precise !== '0',
@@ -68,6 +69,60 @@ const personName = id => personById(id)?.name ?? '(personne inconnue)';
 const catName = id => catById(id)?.name ?? 'Sans catégorie';
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'fr');
+const sumSec = list => list.reduce((s, x) => s + x.durationSec, 0);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+// ---- Actes à étapes ----
+// Un acte peut avoir des étapes { id, name, personId (proposée, '' = personne par défaut), archived }.
+// Une durée détaillée par étape a steps: [{ stepId, personId, durationSec }] ; son durationSec en est la somme.
+const activeSteps = act => (act?.steps ?? []).filter(s => !s.archived);
+const stepName = (act, stepId) => act?.steps?.find(s => s.id === stepId)?.name ?? '(étape supprimée)';
+// Personnes ayant travaillé sur une durée.
+const recordPeople = r => (r.steps?.length ? [...new Set(r.steps.map(s => s.personId))] : [r.personId]);
+const recordPeopleNames = r => recordPeople(r).map(personName).join(', ');
+
+// Avec une personne choisie : une durée à étapes ne compte que le temps des étapes faites par cette personne.
+function forPerson(records, personId) {
+  if (!personId) return records;
+  const out = [];
+  for (const r of records) {
+    if (!r.steps?.length) {
+      if (r.personId === personId) out.push(r);
+      continue;
+    }
+    const steps = r.steps.filter(s => s.personId === personId);
+    if (steps.length) out.push({ ...r, steps, personId, durationSec: sumSec(steps) });
+  }
+  return out;
+}
+
+// Ce qu'on analyse dans les statistiques : un acte (clé « idActe ») ou une de ses étapes (« idActe/idÉtape »).
+function subject(key) {
+  const [actId, stepId] = key.split('/');
+  const act = actById(actId);
+  // L'objectif porte sur l'acte entier : il ne s'applique ni à une étape, ni au temps d'une seule personne.
+  const partial = stepId || (state.filters.personId && act?.steps?.length);
+  return {
+    key, act, actId, stepId,
+    name: stepId ? stepName(act, stepId) : actName(actId),
+    fullName: stepId ? `${actName(actId)} › ${stepName(act, stepId)}` : actName(actId),
+    target: !partial && act?.targetMin != null ? act.targetMin * 60 : null,
+  };
+}
+
+// Durées d'un acte, ou durées d'une de ses étapes (une par durée détaillée, attribuée à la personne de l'étape).
+function subjectRecords(key, records) {
+  const [actId, stepId] = key.split('/');
+  const recs = records.filter(r => r.actId === actId);
+  if (!stepId) return recs;
+  const out = [];
+  for (const r of recs) {
+    for (const s of r.steps ?? []) {
+      if (s.stepId === stepId) out.push({ ...r, steps: undefined, personId: s.personId, durationSec: s.durationSec });
+    }
+  }
+  return out;
+}
 
 function sortedCategories() {
   return [...state.categories].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || byName(a, b));
@@ -108,7 +163,7 @@ function filterRecords(records, f, ignore = []) {
     if (!skip('categoryId') && f.categoryId && actById(r.actId)?.categoryId !== f.categoryId) return false;
     if (!skip('actId') && f.actId && r.actId !== f.actId) return false;
     if (!skip('species') && f.species && r.species !== f.species) return false;
-    if (!skip('personId') && f.personId && r.personId !== f.personId) return false;
+    if (!skip('personId') && f.personId && !recordPeople(r).includes(f.personId)) return false;
     return true;
   });
 }
@@ -232,10 +287,13 @@ function options(items, selected, { empty } = {}) {
   return head + items.map(i => `<option value="${esc(i.id)}" ${i.id === selected ? 'selected' : ''}>${esc(i.label ?? i.name)}</option>`).join('');
 }
 
-function actOptions(acts, selected, empty) {
+// withSteps : ajoute sous chaque acte à étapes une option par étape (valeur « idActe/idÉtape »).
+function actOptions(acts, selected, empty, { withSteps = false } = {}) {
   const groups = actsByCategory([...acts].sort(byName));
+  const opt = (value, label) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${label}</option>`;
   return `<option value="">${esc(empty)}</option>` + groups.map(g => `<optgroup label="${esc(g.category.name)}">
-    ${g.acts.map(a => `<option value="${esc(a.id)}" ${a.id === selected ? 'selected' : ''}>${esc(a.name)}${a.archived ? ' (archivé)' : ''}</option>`).join('')}
+    ${g.acts.map(a => opt(a.id, `${esc(a.name)}${a.archived ? ' (archivé)' : ''}`)
+      + (withSteps ? (a.steps ?? []).map(s => opt(`${a.id}/${s.id}`, `&nbsp;&nbsp;&nbsp;↳ ${esc(s.name)}`)).join('') : '')).join('')}
   </optgroup>`).join('');
 }
 
@@ -276,6 +334,8 @@ view.addEventListener('change', e => {
     renderView(true);
   } else if (el.dataset.default) {
     setDefaultPerson(el.dataset.id);
+  } else if (el.dataset.stepEdit) {
+    saveStepField(el);
   } else if (el.dataset.edit) {
     saveSettingsField(el);
   }
@@ -302,6 +362,13 @@ view.addEventListener('click', e => {
     case 'close-detail': state.selectedActId = null; renderView(true); break;
     case 'archive': toggleArchive(btn.dataset.col, id); break;
     case 'delete-category': deleteCategory(id); break;
+    case 'toggle-steps':
+      if (state.openSteps.has(id)) state.openSteps.delete(id); else state.openSteps.add(id);
+      renderView(true);
+      break;
+    case 'step-up': moveStep(id, btn.dataset.step, -1); break;
+    case 'step-down': moveStep(id, btn.dataset.step, 1); break;
+    case 'step-remove': removeStep(id, btn.dataset.step); break;
     case 'logout': logout(); break;
     case 'install': installApp(); break;
   }
@@ -316,6 +383,12 @@ view.addEventListener('keydown', e => {
 });
 
 view.addEventListener('submit', e => {
+  const stepForm = e.target.closest('form[data-add-step]');
+  if (stepForm) {
+    e.preventDefault();
+    addStep(stepForm);
+    return;
+  }
   const form = e.target.closest('form[data-add]');
   if (!form) return;
   e.preventDefault();
@@ -353,8 +426,8 @@ function renderHistory() {
           <td>${esc(actName(r.actId))}</td>
           <td class="muted hide-mobile">${esc(catName(actById(r.actId)?.categoryId))}</td>
           <td>${esc(speciesLabel(r.species))}</td>
-          <td>${esc(personName(r.personId))}</td>
-          <td class="num strong">${fmtSec(r.durationSec)}${r.pauseSec
+          <td>${esc(recordPeopleNames(r))}</td>
+          <td class="num strong">${fmtSec(r.durationSec)}${durationDetail(r)
             ? `<div class="duration-detail">${esc(durationDetail(r))}</div>` : ''}</td>
           <td class="actions">
             <button type="button" class="icon-btn" data-action="edit" data-id="${esc(r.id)}" title="Modifier" aria-label="Modifier">✎</button>
@@ -383,14 +456,14 @@ function exportCsv() {
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
   const lines = [
     ['Date', 'Catégorie', 'Acte', 'Espèce', 'Personne', 'Rôle', 'Durée (secondes)', 'Durée (minutes)', 'Durée',
-      'Pause (secondes)', 'Total avec pauses (secondes)', 'Détail des parties'],
+      'Pause (secondes)', 'Total avec pauses (secondes)', 'Détail des parties', 'Détail des étapes'],
     ...rows.map(r => [
       fmtDate(r.date),
       catName(actById(r.actId)?.categoryId),
       actName(r.actId),
       speciesLabel(r.species),
-      personName(r.personId),
-      personById(r.personId)?.role ?? '',
+      recordPeopleNames(r),
+      recordPeople(r).map(id => personById(id)?.role ?? '').join(', '),
       r.durationSec,
       // Minutes décimales avec virgule, pour les calculs dans Excel en français.
       String(Math.round(r.durationSec / 60 * 100) / 100).replace('.', ','),
@@ -398,6 +471,7 @@ function exportCsv() {
       r.pauseSec,
       r.durationSec + r.pauseSec,
       r.parts?.length > 1 ? partsText(r.parts, r.pauses) : '',
+      r.steps?.length ? stepsText(r) : '',
     ]),
   ].map(l => l.map(q).join(';'));
   // BOM + point-virgule : ouverture directe et correcte dans Excel en français.
@@ -415,10 +489,10 @@ function exportCsv() {
 
 // Statistiques calculées sur les durées exactes (en secondes) ; l'arrondi éventuel ne s'applique qu'à l'affichage.
 // L'écart à l'objectif est calculé sur la moyenne affichée, pour rester cohérent avec ce qu'on lit.
-function statsForAct(act, records) {
+function statsFor(subj, records) {
   const values = records.map(r => r.durationSec);
   const d = describe(values);
-  const target = act?.targetMin != null ? act.targetMin * 60 : null;
+  const { target } = subj;
   return {
     ...d, target,
     gap: target != null ? disp(d.mean) - target : NaN,
@@ -433,7 +507,8 @@ function selectAct(actId) {
 }
 
 function renderStats() {
-  const recs = filterRecords(state.records, state.filters);
+  // Personne choisie : pour les actes à étapes, seul le temps de ses étapes compte.
+  const recs = forPerson(filterRecords(state.records, state.filters), state.filters.personId);
   const byAct = new Map();
   for (const r of recs) {
     if (!byAct.has(r.actId)) byAct.set(r.actId, []);
@@ -441,12 +516,18 @@ function renderStats() {
   }
   const actsWithData = state.acts.filter(a => byAct.has(a.id));
   const groups = actsByCategory([...actsWithData].sort(byName));
-  if (state.selectedActId && !byAct.has(state.selectedActId)) state.selectedActId = null;
+  const selected = state.selectedActId;
+  if (selected && !subjectRecords(selected, recs).length) state.selectedActId = null;
+  // Étapes ayant des durées détaillées, dans l'ordre défini pour l'acte.
+  const stepsWithData = a => (a.steps ?? []).filter(s => byAct.get(a.id).some(r => r.steps?.some(x => x.stepId === s.id)));
+  const anySteps = actsWithData.some(a => stepsWithData(a).length);
+  const personSteps = state.filters.personId && actsWithData.some(a => a.steps?.length);
 
-  const statRow = a => {
-    const s = statsForAct(a, byAct.get(a.id));
-    return `<tr data-act="${esc(a.id)}" tabindex="0" class="clickable ${a.id === state.selectedActId ? 'selected' : ''}">
-      <th scope="row">${esc(a.name)}</th>
+  const statRow = (key, isStep = false) => {
+    const subj = subject(key);
+    const s = statsFor(subj, subjectRecords(key, recs));
+    return `<tr data-act="${esc(key)}" tabindex="0" class="clickable ${isStep ? 'step-row' : ''} ${key === state.selectedActId ? 'selected' : ''}">
+      <th scope="row">${isStep ? '↳ ' : ''}${esc(subj.name)}</th>
       <td class="num">${s.n}</td>
       <td class="num strong">${F(s.median)}</td>
       <td class="num">${F(s.mean)}</td>
@@ -471,7 +552,9 @@ function renderStats() {
     </div>
     ${filtersHtml()}
     ${groups.length ? `
-    <p class="hint">Cliquez sur un acte pour voir la répartition de ses durées et leur évolution.</p>
+    <p class="hint">Cliquez sur un acte pour voir la répartition de ses durées et leur évolution.${anySteps
+      ? ' Les lignes ↳ détaillent les étapes : seules les durées saisies étape par étape y sont comptées.' : ''}${personSteps
+      ? ` Pour les actes à étapes, seul le temps des étapes faites par ${esc(personName(state.filters.personId))} est compté.` : ''}</p>
     <div class="table-wrap card">
       <table class="data stats-table">
         <thead><tr>
@@ -485,16 +568,16 @@ function renderStats() {
         </tr></thead>
         <tbody>${groups.map(g => `
           <tr class="group"><th colspan="12">${esc(g.category.name)}</th></tr>
-          ${g.acts.map(statRow).join('')}`).join('')}
+          ${g.acts.map(a => statRow(a.id) + stepsWithData(a).map(s => statRow(`${a.id}/${s.id}`, true)).join('')).join('')}`).join('')}
         </tbody>
       </table>
     </div>
-    ${state.selectedActId ? detailHtml(actById(state.selectedActId), byAct.get(state.selectedActId)) : ''}
+    ${state.selectedActId ? detailHtml(subject(state.selectedActId), subjectRecords(state.selectedActId, recs)) : ''}
     ` : `<div class="empty card">${state.records.length ? 'Aucune durée ne correspond aux filtres.' : 'Aucune durée enregistrée pour le moment.'}</div>`}
     ${compareHtml()}
   `;
 
-  if (state.selectedActId) drawDetailCharts(actById(state.selectedActId), byAct.get(state.selectedActId));
+  if (state.selectedActId) drawDetailCharts(subject(state.selectedActId), subjectRecords(state.selectedActId, recs));
   drawCompareChart();
 }
 
@@ -502,13 +585,23 @@ function tile(label, value, sub = '') {
   return `<div class="tile"><div class="tile-label">${esc(label)}</div><div class="tile-value">${value}</div>${sub ? `<div class="tile-sub">${sub}</div>` : ''}</div>`;
 }
 
-function detailHtml(act, records) {
-  const s = statsForAct(act, records);
+function detailHtml(subj, records) {
+  const s = statsFor(subj, records);
+  const act = subj.act;
+  // Pour un acte à étapes : rappel de la durée de chaque étape.
+  const steps = subj.stepId ? [] : (act?.steps ?? [])
+    .map(st => ({ st, recs: subjectRecords(`${subj.actId}/${st.id}`, records) }))
+    .filter(x => x.recs.length);
+  const targetTile = s.target != null
+    ? tile('Objectif', F(s.target), `${fmtPct(s.within)} des durées dans l'objectif`)
+    : subj.stepId || (state.filters.personId && act?.steps?.length)
+      ? tile('Objectif', '—', "l'objectif porte sur l'acte entier")
+      : tile('Objectif', '—', 'à définir dans Réglages');
   return `<section class="card detail" id="act-detail">
     <div class="detail-head">
       <div>
-        <h2>${esc(act.name)}</h2>
-        <p class="muted">${esc(catName(act.categoryId))}${hasActiveFilter() ? ' · filtres appliqués' : ''}</p>
+        <h2>${esc(subj.fullName)}</h2>
+        <p class="muted">${esc(catName(act?.categoryId))}${subj.stepId ? ' · étape' : ''}${hasActiveFilter() ? ' · filtres appliqués' : ''}</p>
       </div>
       <button type="button" class="btn ghost" data-action="close-detail">Fermer</button>
     </div>
@@ -516,10 +609,13 @@ function detailHtml(act, records) {
       ${tile('Mesures', s.n)}
       ${tile('Médiane', F(s.median), `Q1 ${F(s.q1)} · Q3 ${F(s.q3)}`)}
       ${tile('Moyenne', F(s.mean), `écart-type ${F(s.sd)}`)}
-      ${s.target != null
-        ? tile('Objectif', F(s.target), `${fmtPct(s.within)} des durées dans l'objectif`)
-        : tile('Objectif', '—', 'à définir dans Réglages')}
+      ${targetTile}
     </div>
+    ${steps.length ? `<h3 class="sub-title">Par étape <small class="muted">(médiane, durées saisies étape par étape)</small></h3>
+    <div class="tiles">${steps.map(({ st, recs }) => {
+      const d = describe(recs.map(r => r.durationSec));
+      return tile(st.name, F(d.median), `${d.n} mesure${d.n > 1 ? 's' : ''} · moyenne ${F(d.mean)}`);
+    }).join('')}</div>` : ''}
     <div class="chart-grid">
       <figure class="chart-card">
         <figcaption>Répartition des durées</figcaption>
@@ -539,16 +635,18 @@ function compareSets() {
   const c = state.compare;
   // Seuls les filtres Période et Espèce s'appliquent à la comparaison.
   const base = filterRecords(state.records, state.filters, ['categoryId', 'actId', 'personId']);
+  // Un choix peut être un acte ou une de ses étapes (« idActe/idÉtape »).
   if (c.type === 'acts') {
     return {
-      a: c.a ? { label: actName(c.a), records: base.filter(r => r.actId === c.a) } : null,
-      b: c.b ? { label: actName(c.b), records: base.filter(r => r.actId === c.b) } : null,
+      a: c.a ? { label: subject(c.a).fullName, records: subjectRecords(c.a, base) } : null,
+      b: c.b ? { label: subject(c.b).fullName, records: subjectRecords(c.b, base) } : null,
     };
   }
-  const scoped = c.actId ? base.filter(r => r.actId === c.actId) : base;
+  // Deux personnes : pour les actes à étapes, chacune avec le temps de ses propres étapes.
+  const scoped = c.actId ? subjectRecords(c.actId, base) : base;
   return {
-    a: c.a ? { label: personName(c.a), records: scoped.filter(r => r.personId === c.a) } : null,
-    b: c.b ? { label: personName(c.b), records: scoped.filter(r => r.personId === c.b) } : null,
+    a: c.a ? { label: personName(c.a), records: forPerson(scoped, c.a) } : null,
+    b: c.b ? { label: personName(c.b), records: forPerson(scoped, c.b) } : null,
   };
 }
 
@@ -556,7 +654,7 @@ function compareHtml() {
   const c = state.compare;
   const people = [...state.people].sort(byName);
   const pick = (key, label) => c.type === 'acts'
-    ? `<label><span>${label}</span><select data-compare="${key}">${actOptions(state.acts, c[key], 'Choisir…')}</select></label>`
+    ? `<label><span>${label}</span><select data-compare="${key}">${actOptions(state.acts, c[key], 'Choisir…', { withSteps: true })}</select></label>`
     : `<label><span>${label}</span><select data-compare="${key}">${options(people, c[key], { empty: 'Choisir…' })}</select></label>`;
 
   const { a, b } = compareSets();
@@ -597,7 +695,7 @@ function compareHtml() {
         <option value="acts" ${c.type === 'acts' ? 'selected' : ''}>Deux actes</option>
         <option value="people" ${c.type === 'people' ? 'selected' : ''}>Deux personnes</option>
       </select></label>
-      ${c.type === 'people' ? `<label><span>Pour l'acte</span><select data-compare="actId">${actOptions(state.acts, c.actId, 'Tous les actes')}</select></label>` : ''}
+      ${c.type === 'people' ? `<label><span>Pour l'acte</span><select data-compare="actId">${actOptions(state.acts, c.actId, 'Tous les actes', { withSteps: true })}</select></label>` : ''}
       ${pick('a', 'Élément A')}
       ${pick('b', 'Élément B')}
     </div>
@@ -655,7 +753,7 @@ function chartsAvailable(canvasIds) {
   return false;
 }
 
-function drawDetailCharts(act, records) {
+function drawDetailCharts(subj, records) {
   if (!chartsAvailable(['chart-hist', 'chart-time'])) return;
   const t = chartTheme();
   Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -693,7 +791,7 @@ function drawDetailCharts(act, records) {
   // Évolution : un point par durée, et la ligne d'objectif si définie.
   const points = [...records].sort((a, b) => a.date - b.date).map(r => ({
     x: r.date.getTime(), y: r.durationSec / 60, sec: r.durationSec,
-    person: personName(r.personId), species: speciesLabel(r.species),
+    person: recordPeopleNames(r), species: speciesLabel(r.species),
   }));
   const datasets = [{
     type: 'scatter',
@@ -712,11 +810,12 @@ function drawDetailCharts(act, records) {
   const pad = Math.max(86400000, (maxX - minX) * 0.03);
   minX -= pad;
   maxX += pad;
-  if (act.targetMin != null) {
+  if (subj.target != null) {
+    const y = subj.target / 60;
     datasets.push({
       type: 'line',
-      label: `Objectif (${fmtDur(act.targetMin)})`,
-      data: [{ x: minX, y: act.targetMin }, { x: maxX, y: act.targetMin }],
+      label: `Objectif (${fmtDur(y)})`,
+      data: [{ x: minX, y }, { x: maxX, y }],
       borderColor: t.ref,
       borderWidth: 1.5,
       borderDash: [6, 4],
@@ -821,16 +920,23 @@ function renderSettings() {
       <h2>Actes</h2>
       <div class="table-wrap">
         <table class="data settings-table">
-          <thead><tr><th>Nom</th><th>Catégorie</th><th>Objectif de durée</th><th class="num">Mesures</th><th></th></tr></thead>
+          <thead><tr><th>Nom</th><th>Catégorie</th><th>Objectif de durée</th><th title="Parties de l'acte faites par des personnes différentes">Étapes</th><th class="num">Mesures</th><th></th></tr></thead>
           <tbody>
-            ${actGroups.map(g => `<tr class="group"><th colspan="5">${esc(g.category.name)}</th></tr>
-              ${g.acts.map(a => `<tr class="${a.archived ? 'archived' : ''}">
+            ${actGroups.map(g => `<tr class="group"><th colspan="6">${esc(g.category.name)}</th></tr>
+              ${g.acts.map(a => {
+                const open = state.openSteps.has(a.id);
+                const n = activeSteps(a).length;
+                return `<tr class="${a.archived ? 'archived' : ''}">
                 <td><input type="text" data-edit="acts" data-field="name" data-id="${esc(a.id)}" value="${esc(a.name)}" aria-label="Nom de l'acte"></td>
                 <td><select data-edit="acts" data-field="categoryId" data-id="${esc(a.id)}" aria-label="Catégorie">${catOptions(a.categoryId)}</select></td>
                 <td>${targetInputs(a)}</td>
+                <td><button type="button" class="btn small ${n ? '' : 'ghost'}" data-action="toggle-steps" data-id="${esc(a.id)}" aria-expanded="${open}">
+                  ${n ? `${n} étape${n > 1 ? 's' : ''}` : 'Aucune'} ${open ? '▴' : '▾'}</button></td>
                 <td class="num muted">${usage.get(a.id) ?? 0}</td>
                 <td class="actions">${archiveBtn('acts', a)}</td>
-              </tr>`).join('')}`).join('')}
+              </tr>
+              ${open ? `<tr class="steps-row"><td colspan="6">${stepsEditorHtml(a)}</td></tr>` : ''}`;
+              }).join('')}`).join('')}
           </tbody>
         </table>
       </div>
@@ -897,6 +1003,92 @@ function renderSettings() {
         Android : menu ⋮ puis « Installer l'application » (ou « Ajouter à l'écran d'accueil »).</p>`}
     </section>
   `;
+}
+
+// ---- Étapes d'un acte (Réglages) ----
+
+function stepPersonOptions(selected) {
+  const people = state.people.filter(p => !p.archived || p.id === selected).sort(byName);
+  return `<option value="">Personne par défaut</option>`
+    + people.map(p => `<option value="${esc(p.id)}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)} (${esc(p.role)})</option>`).join('');
+}
+
+// Étapes déjà utilisées dans des durées : archivées plutôt que supprimées.
+function usedStepIds(actId) {
+  const ids = new Set();
+  for (const r of state.records) if (r.actId === actId) for (const s of r.steps ?? []) ids.add(s.stepId);
+  return ids;
+}
+
+function stepsEditorHtml(a) {
+  const steps = a.steps ?? [];
+  const used = usedStepIds(a.id);
+  const attrs = s => `data-id="${esc(a.id)}" data-step="${esc(s.id)}"`;
+  return `<div class="steps-editor">
+    <p class="hint">Pour un acte fait en plusieurs parties par des personnes différentes (ex. injection par le vétérinaire, puis tonte par un ASV).
+      À la saisie, chaque étape a sa durée et sa personne ; la personne choisie ici est proposée par défaut.</p>
+    ${steps.length ? `<ol class="steps-list">${steps.map((s, i) => `<li class="${s.archived ? 'archived' : ''}">
+      <input type="text" data-step-edit="name" ${attrs(s)} value="${esc(s.name)}" aria-label="Nom de l'étape">
+      <select data-step-edit="personId" ${attrs(s)} aria-label="Personne proposée">${stepPersonOptions(s.personId ?? '')}</select>
+      <span class="step-buttons">
+        <button type="button" class="icon-btn" data-action="step-up" ${attrs(s)} ${i ? '' : 'disabled'} title="Monter" aria-label="Monter">↑</button>
+        <button type="button" class="icon-btn" data-action="step-down" ${attrs(s)} ${i < steps.length - 1 ? '' : 'disabled'} title="Descendre" aria-label="Descendre">↓</button>
+        <button type="button" class="btn small ghost ${used.has(s.id) ? '' : 'danger'}" data-action="step-remove" ${attrs(s)}>
+          ${used.has(s.id) ? (s.archived ? 'Réactiver' : 'Archiver') : 'Supprimer'}</button>
+      </span>
+    </li>`).join('')}</ol>` : ''}
+    <form class="add-form" data-add-step="${esc(a.id)}">
+      <input type="text" name="name" placeholder="Nouvelle étape (ex. Tonte et désinfection)" required aria-label="Nom de la nouvelle étape">
+      <select name="personId" aria-label="Personne proposée">${stepPersonOptions('')}</select>
+      <button type="submit" class="btn primary">Ajouter l'étape</button>
+    </form>
+  </div>`;
+}
+
+function setSteps(actId, steps) {
+  updateItem('acts', actId, { steps });
+}
+
+function addStep(form) {
+  const act = actById(form.dataset.addStep);
+  const fd = new FormData(form);
+  const name = String(fd.get('name') ?? '').trim();
+  if (!act || !name) return;
+  setSteps(act.id, [...(act.steps ?? []), { id: newId(), name, personId: String(fd.get('personId') ?? ''), archived: false }]);
+  form.reset();
+  toast('Étape ajoutée');
+}
+
+function saveStepField(el) {
+  const act = actById(el.dataset.id);
+  if (!act) return;
+  const field = el.dataset.stepEdit;
+  let value = el.value;
+  if (field === 'name') {
+    value = value.trim();
+    if (!value) { toast('Le nom ne peut pas être vide.', true); renderView(true); return; }
+  }
+  setSteps(act.id, (act.steps ?? []).map(s => (s.id === el.dataset.step ? { ...s, [field]: value } : s)));
+  toast('Enregistré');
+}
+
+function moveStep(actId, stepId, delta) {
+  const steps = [...(actById(actId)?.steps ?? [])];
+  const i = steps.findIndex(s => s.id === stepId);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= steps.length) return;
+  [steps[i], steps[j]] = [steps[j], steps[i]];
+  setSteps(actId, steps);
+}
+
+function removeStep(actId, stepId) {
+  const act = actById(actId);
+  if (!act) return;
+  if (usedStepIds(actId).has(stepId)) {
+    setSteps(actId, act.steps.map(s => (s.id === stepId ? { ...s, archived: !s.archived } : s)));
+  } else {
+    setSteps(actId, act.steps.filter(s => s.id !== stepId));
+  }
 }
 
 function readTarget(hStr, mStr) {
@@ -999,9 +1191,11 @@ function openEntry(record = null, chronoId = null) {
   actChoices = { frequent, groups };
   closeActList();
 
-  const people = state.people.filter(p => !p.archived || p.id === record?.personId).sort(byName);
-  form.personId.innerHTML = '<option value="">— Choisir —</option>'
-    + people.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.role)})</option>`).join('');
+  // Personnes actives, plus celles de la durée modifiée même si elles sont archivées.
+  const keep = new Set(record ? recordPeople(record) : []);
+  const people = state.people.filter(p => !p.archived || keep.has(p.id)).sort(byName);
+  entryPeople = people;
+  form.personId.innerHTML = personOptionsHtml();
   $('#no-person').hidden = people.length > 0;
 
   if (record) {
@@ -1031,6 +1225,10 @@ function openEntry(record = null, chronoId = null) {
     if (c.form.actId && form.actId.querySelector(`option[value="${CSS.escape(c.form.actId)}"]`)) form.actId.value = c.form.actId;
     if (c.form.personId && form.personId.querySelector(`option[value="${CSS.escape(c.form.personId)}"]`)) form.personId.value = c.form.personId;
     setSpecies(c.form.species ?? '');
+  }
+  setupSteps(record);
+  if (c) {
+    setStepPersons(c.form.stepPersons);
     if (c.status === 'stopped') applyChronoResult(c.result);
   }
 
@@ -1077,18 +1275,151 @@ function partsText(parts, pauses = []) {
   return parts.map((p, i) => `Partie ${i + 1} : ${fmtSec(p)}${i < pauses.length ? ` · pause : ${fmtSec(pauses[i])}` : ''}`).join(' · ');
 }
 
+function stepsText(r) {
+  const act = actById(r.actId);
+  return r.steps.map(s => `${stepName(act, s.stepId)} : ${fmtSec(s.durationSec)} (${personName(s.personId)})`).join(' · ');
+}
+
 // Détail affiché dans l'historique sous la durée.
 function durationDetail(r) {
-  if (!r.pauseSec) return '';
-  const total = `total avec pauses : ${fmtSec(r.durationSec + r.pauseSec)}`;
-  return r.parts?.length > 1
-    ? `${partsText(r.parts, r.pauses)} — ${total}`
-    : `pause : ${fmtSec(r.pauseSec)} — ${total}`;
+  const pause = r.pauseSec ? `pause : ${fmtSec(r.pauseSec)}` : '';
+  const head = r.steps?.length ? [stepsText(r), pause].filter(Boolean).join(' · ')
+    : r.parts?.length > 1 && r.pauseSec ? partsText(r.parts, r.pauses)
+      : pause;
+  return r.pauseSec ? `${head} — total avec pauses : ${fmtSec(r.durationSec + r.pauseSec)}` : head;
 }
 
 function setSpecies(id) {
   form.querySelectorAll('input[name=species]').forEach(r => { r.checked = r.value === id; });
 }
+
+// ---------- Étapes dans la fenêtre de saisie ----------
+// Pour un acte à étapes, chaque étape a sa personne et sa durée ; la durée enregistrée en est la somme.
+let entryPeople = []; // personnes proposées dans la fenêtre
+let entrySteps = []; // étapes de l'acte choisi, affichées dans la fenêtre
+
+function personOptionsHtml(selected = '') {
+  return '<option value="">— Choisir —</option>'
+    + entryPeople.map(p => `<option value="${esc(p.id)}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)} (${esc(p.role)})</option>`).join('');
+}
+
+const stepRows = () => [...$('#steps-inputs').children];
+const stepMode = () => entrySteps.length > 0 && $('#steps-toggle').checked;
+
+function readSteps() {
+  const val = (row, k) => row.querySelector(`[data-step-${k}]`).value;
+  return stepRows().map(row => ({
+    stepId: row.dataset.stepId,
+    personId: val(row, 'person'),
+    durationSec: parseHMS(val(row, 'h'), val(row, 'm'), val(row, 's')),
+  }));
+}
+
+function setRowDuration(row, sec) {
+  const { h, m, s } = sec > 0 ? splitHMS(sec) : { h: '', m: '', s: '' };
+  row.querySelector('[data-step-h]').value = h;
+  row.querySelector('[data-step-m]').value = m;
+  row.querySelector('[data-step-s]').value = s;
+}
+
+// Affiche les étapes de l'acte choisi. record : durée modifiée (ses étapes sont reprises si elle en a).
+function setupSteps(record = null) {
+  const act = actById(form.actId.value);
+  const saved = record && record.actId === act?.id ? record.steps ?? [] : [];
+  entrySteps = (act?.steps ?? []).filter(s => !s.archived || saved.some(x => x.stepId === s.id));
+  const note = $('#steps-note');
+  note.hidden = true;
+  $('#steps-field').hidden = !entrySteps.length;
+  $('#steps-inputs').innerHTML = '';
+  if (entrySteps.length) {
+    const fallback = record?.personId ?? defaultPersonId(entryPeople);
+    const values = new Map(saved.map(x => [x.stepId, x]));
+    const num = (k, label) => `<input type="number" data-step-${k} min="0" step="1" inputmode="numeric" placeholder="0" aria-label="${label}">`;
+    $('#steps-inputs').innerHTML = entrySteps.map((s, i) => {
+      const v = values.get(s.id);
+      const personId = v ? v.personId : entryPeople.some(p => p.id === s.personId) ? s.personId : fallback;
+      return `<div class="step-entry" data-step-id="${esc(s.id)}">
+        <div class="step-entry-head"><span class="step-num">${i + 1}</span><strong>${esc(s.name)}</strong></div>
+        <div class="step-entry-body">
+          <select data-step-person aria-label="Personne pour : ${esc(s.name)}">${personOptionsHtml(personId)}</select>
+          <span class="duration-inputs small">
+            ${num('h', 'Heures')}<span>h</span>${num('m', 'Minutes')}<span>min</span>${num('s', 'Secondes')}<span>s</span>
+          </span>
+        </div>
+      </div>`;
+    }).join('');
+    stepRows().forEach(row => setRowDuration(row, values.get(row.dataset.stepId)?.durationSec ?? 0));
+
+    let checked = true;
+    if (record && !saved.length) {
+      // Ancienne durée sans détail. Chronométrée en autant de parties que d'étapes : les parties sont placées
+      // dans les étapes, dans l'ordre. Sinon, l'utilisateur coche la case pour la détailler à la main.
+      if (record.parts?.length === entrySteps.length) {
+        fillStepsFromParts(record.parts, record.parts.map((_, i) => i));
+        note.textContent = `Les ${record.parts.length} parties chronométrées ont été placées dans les étapes, dans l'ordre : vérifiez les personnes puis enregistrez.`;
+      } else {
+        checked = false;
+        note.textContent = 'Durée enregistrée sans détail : cochez « Détailler par étape » pour la répartir entre les étapes.';
+      }
+      note.hidden = false;
+    }
+    $('#steps-toggle').checked = checked;
+    // Chronomètre déjà arrêté puis changement d'acte : ses parties sont réparties dans les nouvelles étapes.
+    if (!record && chronoResult) fillChronoSteps(chronoResult);
+  }
+  applyStepMode();
+}
+
+// Répartit des parties mesurées dans les étapes : partSteps[i] = numéro de l'étape de la partie i.
+function fillStepsFromParts(parts, partSteps) {
+  const rows = stepRows();
+  if (!rows.length) return;
+  const secs = rows.map(() => 0);
+  parts.forEach((p, i) => { secs[Math.min(partSteps[i] ?? 0, rows.length - 1)] += p; });
+  rows.forEach((row, i) => setRowDuration(row, secs[i]));
+  updateStepsTotal();
+}
+
+function fillChronoSteps(result) {
+  fillStepsFromParts(result.parts, result.partSteps ?? result.parts.map((_, i) => i));
+}
+
+function setStepPersons(map) {
+  if (!map) return;
+  for (const row of stepRows()) {
+    const sel = row.querySelector('[data-step-person]');
+    const id = map[row.dataset.stepId];
+    if (id && sel.querySelector(`option[value="${CSS.escape(id)}"]`)) sel.value = id;
+  }
+}
+
+// Mode « par étape » : les étapes remplacent les champs Personne et Durée.
+function applyStepMode() {
+  const on = stepMode();
+  $('#person-field').hidden = on;
+  $('#duration-field').hidden = on;
+  $('#steps-inputs').hidden = !on;
+  $('#steps-total').hidden = !on;
+  if (on) updateStepsTotal();
+}
+
+function updateStepsTotal() {
+  const steps = readSteps();
+  $('#steps-total').textContent = steps.some(s => s.durationSec == null)
+    ? 'Total : —'
+    : `Total : ${fmtSec(steps.reduce((t, s) => t + s.durationSec, 0))}`;
+}
+
+$('#steps-inputs').addEventListener('input', updateStepsTotal);
+$('#steps-toggle').addEventListener('change', () => {
+  // En revenant à une durée unique, elle reprend le total des étapes déjà saisies.
+  if (!$('#steps-toggle').checked) {
+    const steps = readSteps();
+    const total = steps.every(s => s.durationSec != null) ? steps.reduce((t, s) => t + s.durationSec, 0) : 0;
+    if (total > 0) fillDuration(total);
+  }
+  applyStepMode();
+});
 
 // ---------- Choix de l'acte avec recherche ----------
 // Le <select name="actId"> caché garde la valeur enregistrée ; ce champ texte sert à la choisir.
@@ -1287,20 +1618,34 @@ $('#chrono-badges').addEventListener('click', e => {
 });
 // Acte, espèce et personne choisis sont mémorisés avec le chronomètre lié, pour pouvoir fermer la fenêtre.
 form.addEventListener('change', e => {
-  if (['actId', 'personId', 'species'].includes(e.target.name)) saveChronoForm();
+  if (e.target.name === 'actId') setupSteps(editing);
+  if (['actId', 'personId', 'species'].includes(e.target.name) || 'stepPerson' in e.target.dataset) saveChronoForm();
 });
 
 form.addEventListener('submit', e => {
   e.preventDefault();
   const species = form.querySelector('input[name=species]:checked')?.value;
-  const duration = parseHMS(form.hours.value, form.minutes.value, form.seconds.value);
   const pause = parseHMS(form.pauseHours.value, form.pauseMinutes.value, form.pauseSeconds.value);
   const errors = [];
   if (!form.actId.value) errors.push("l'acte");
   if (!species) errors.push("l'espèce");
-  if (!form.personId.value) errors.push('la personne');
-  if (duration == null) errors.push('une durée valide (nombres entiers)');
-  else if (duration <= 0) errors.push('une durée supérieure à 0');
+  // Par étape : les étapes laissées vides (non faites cette fois) ne sont pas enregistrées.
+  const byStep = stepMode();
+  let steps = null;
+  let duration;
+  if (byStep) {
+    const all = readSteps();
+    steps = all.filter(s => s.durationSec > 0);
+    duration = all.some(s => s.durationSec == null) ? null : sumSec(steps);
+    if (duration == null) errors.push("des durées d'étapes valides (nombres entiers)");
+    else if (!steps.length) errors.push("la durée d'au moins une étape");
+    if (steps.some(s => !s.personId)) errors.push('la personne de chaque étape faite');
+  } else {
+    duration = parseHMS(form.hours.value, form.minutes.value, form.seconds.value);
+    if (!form.personId.value) errors.push('la personne');
+    if (duration == null) errors.push('une durée valide (nombres entiers)');
+    else if (duration <= 0) errors.push('une durée supérieure à 0');
+  }
   if (pause == null) errors.push('une pause valide (nombres entiers)');
   if (errors.length) {
     const err = $('#entry-error');
@@ -1309,7 +1654,12 @@ form.addEventListener('submit', e => {
     return;
   }
 
-  const data = { actId: form.actId.value, personId: form.personId.value, species, durationSec: duration };
+  // personId : personne de la première étape, pour les durées à étapes (le détail est dans steps).
+  const data = {
+    actId: form.actId.value, personId: byStep ? steps[0].personId : form.personId.value, species, durationSec: duration,
+  };
+  if (byStep) data.steps = steps;
+  else if (editing?.steps) data.steps = deleteField();
   // Le détail des parties n'est gardé que s'il correspond encore aux totaux saisis
   // (s'ils ont été corrigés à la main, le détail du chronomètre n'est plus valable).
   const sum = a => a.reduce((x, y) => x + y, 0);
@@ -1329,7 +1679,7 @@ form.addEventListener('submit', e => {
     if (pause > 0) data.pauseSec = pause;
     if (matches(chronoResult)) Object.assign(data, { parts: chronoResult.parts, pauses: chronoResult.pauses });
     addItem('records', { ...data, date: Timestamp.fromDate(new Date()), createdAt: serverTimestamp() });
-    localStorage.lastPersonId = data.personId;
+    if (!byStep) localStorage.lastPersonId = data.personId;
     localStorage.lastSpecies = species;
     toast(`Enregistré : ${actName(data.actId)} · ${fmtSec(duration)}`);
     // Le chronomètre lié a rempli son rôle : il disparaît des chronomètres en cours.
@@ -1387,6 +1737,7 @@ function formSnapshot() {
     actId: form.actId.value,
     species: form.querySelector('input[name=species]:checked')?.value ?? '',
     personId: form.personId.value,
+    stepPersons: Object.fromEntries(readSteps().map(s => [s.stepId, s.personId])),
   };
 }
 
@@ -1400,11 +1751,16 @@ function applyChronoResult(result) {
   fillDuration(result.parts.reduce((a, b) => a + b, 0));
   fillPause(result.pauses.reduce((a, b) => a + b, 0));
   showPartsInfo(result);
+  fillChronoSteps(result);
 }
 
 const partMs = p => (p.e ?? Date.now()) - p.s;
 const activeMs = st => st.parts.reduce((a, p) => a + partMs(p), 0);
 const pauseList = st => st.parts.slice(1).map((p, i) => p.s - st.parts[i].e);
+// Acte à étapes : chaque partie du chronomètre porte le numéro de son étape (step).
+const chronoSteps = c => activeSteps(actById(c.form?.actId));
+const currentStep = c => c.parts[c.parts.length - 1]?.step ?? 0;
+const chronoStepName = (c, i) => chronoSteps(c)[i]?.name ?? `Étape ${i + 1}`;
 
 $('#chrono-box').addEventListener('click', e => {
   const action = e.target.closest('[data-chrono]')?.dataset.chrono;
@@ -1414,14 +1770,20 @@ $('#chrono-box').addEventListener('click', e => {
   if (action === 'start') {
     if (!c) {
       // Nouveau chronomètre, lié à cette fenêtre.
-      const fresh = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), status: 'running', parts: [{ s: now, e: null }], form: formSnapshot() };
+      const fresh = { id: newId(), status: 'running', parts: [{ s: now, e: null, step: 0 }], form: formSnapshot() };
       boundChronoId = fresh.id;
       chronos.put(fresh);
     } else if (c.status !== 'running') {
-      // Reprise après une pause (ou après un « Arrêter » prématuré) : nouvelle partie.
+      // Reprise après une pause (ou après un « Arrêter » prématuré) : nouvelle partie, même étape.
       if (c.status === 'stopped') { chronoResult = null; showPartsInfo(null); }
-      chronos.put({ ...c, status: 'running', result: undefined, parts: [...c.parts, { s: now, e: null }] });
+      chronos.put({ ...c, status: 'running', result: undefined, parts: [...c.parts, { s: now, e: null, step: currentStep(c) }] });
     }
+  } else if (action === 'next' && c && (c.status === 'running' || c.status === 'paused')) {
+    // Étape suivante : termine l'étape en cours (si elle tourne) et démarre aussitôt la suivante.
+    const parts = c.parts.map(p => ({ ...p }));
+    if (c.status === 'running') parts[parts.length - 1].e = now;
+    parts.push({ s: now, e: null, step: currentStep(c) + 1 });
+    chronos.put({ ...c, status: 'running', parts });
   } else if (action === 'pause' && c?.status === 'running') {
     const parts = c.parts.map(p => ({ ...p }));
     parts[parts.length - 1].e = now;
@@ -1433,7 +1795,7 @@ $('#chrono-box').addEventListener('click', e => {
     const partSecs = parts.map(p => Math.round((p.e - p.s) / 1000));
     const pauseSecs = pauseList({ parts }).map(ms => Math.round(ms / 1000));
     if (partSecs.reduce((a, b) => a + b, 0) < 1) partSecs[partSecs.length - 1] = 1;
-    const result = { parts: partSecs, pauses: pauseSecs };
+    const result = { parts: partSecs, pauses: pauseSecs, partSteps: parts.map(p => p.step ?? 0) };
     chronos.put({ ...c, status: 'stopped', parts, result, form: formSnapshot() });
     applyChronoResult(result);
   } else if (action === 'reset' && c) {
@@ -1445,6 +1807,8 @@ $('#chrono-box').addEventListener('click', e => {
       fillDuration(0);
       form.minutes.value = '';
       fillPause(0);
+      stepRows().forEach(row => setRowDuration(row, 0));
+      if (entrySteps.length) updateStepsTotal();
     }
   }
 });
@@ -1465,6 +1829,13 @@ function updateChronoUi() {
   $('#chrono-display').textContent = text;
   $('#chrono-display').classList.toggle('running', st.status === 'running');
 
+  // Acte à étapes : étape en cours (avant le départ : la première étape de l'acte choisi).
+  const steps = st.status === 'idle' ? entrySteps : chronoSteps(st);
+  const cur = currentStep(st);
+  const stepEl = $('#chrono-step');
+  stepEl.hidden = !steps.length;
+  if (steps.length) stepEl.textContent = `Étape ${Math.min(cur, steps.length - 1) + 1}/${steps.length} : ${steps[Math.min(cur, steps.length - 1)].name}`;
+
   // Pause en cours
   const pauseEl = $('#chrono-pause');
   const last = st.parts[st.parts.length - 1];
@@ -1478,7 +1849,7 @@ function updateChronoUi() {
   if (showList) {
     const pauses = pauseList(st);
     list.innerHTML = st.parts.map((p, i) => `
-      <li><span>Partie ${i + 1}${p.e == null ? ' (en cours)' : ''}</span><span>${fmtClock(partMs(p))}</span></li>
+      <li><span>${steps.length ? esc(chronoStepName(st, p.step ?? 0)) : `Partie ${i + 1}`}${p.e == null ? ' (en cours)' : ''}</span><span>${fmtClock(partMs(p))}</span></li>
       ${i < pauses.length ? `<li class="pause"><span>Pause</span><span>${fmtClock(pauses[i])}</span></li>` : ''}`).join('');
   }
 
@@ -1486,6 +1857,8 @@ function updateChronoUi() {
   show('start', st.status !== 'running');
   $('[data-chrono=start]').textContent = st.status === 'idle' ? 'Démarrer' : 'Reprendre';
   show('pause', st.status === 'running');
+  show('next', (st.status === 'running' || st.status === 'paused') && cur < steps.length - 1);
+  $('[data-chrono=next]').textContent = st.status === 'paused' ? 'Reprendre à l\'étape suivante' : 'Étape suivante';
   show('stop', st.status === 'running' || st.status === 'paused');
   show('reset', st.status !== 'idle');
   $('#chrono-stopped').hidden = st.status !== 'stopped';
@@ -1494,7 +1867,8 @@ function updateChronoUi() {
   // Une pastille par chronomètre en cours, dans l'en-tête : un clic rouvre sa fenêtre.
   // Les boutons ne sont recréés que si la liste change (sinon un clic pendant la mise à jour serait perdu).
   const suffix = { running: '', paused: ' · pause', stopped: ' · à enregistrer' };
-  const badgeText = c => `⏱ ${chronoLabel(c)} · ${fmtClock(activeMs(c))}${suffix[c.status] ?? ''}`;
+  const badgeStep = c => (chronoSteps(c).length && c.status !== 'stopped' ? ` · ${chronoStepName(c, currentStep(c))}` : '');
+  const badgeText = c => `⏱ ${chronoLabel(c)}${badgeStep(c)} · ${fmtClock(activeMs(c))}${suffix[c.status] ?? ''}`;
   const box = $('#chrono-badges');
   const key = all.map(c => `${c.id}:${c.status}`).join('|');
   if (box.dataset.key !== key) {
