@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import {
   initFirebase, onUser, login, logout, setUid, seedIfNeeded, subscribe, setErrorHandler,
-  addItem, updateItem, deleteItem, Timestamp, serverTimestamp, deleteField,
+  addItem, updateItem, deleteItem, batchWrite, Timestamp, serverTimestamp, deleteField,
 } from './db.js';
 import {
   fmtDur, fmtSec, ceilMinute, fmtRange, parseHM, splitHM, parseHMS, splitHMS,
@@ -40,6 +40,7 @@ const state = {
   historyLimit: HISTORY_PAGE,
   selectedActId: null, // acte (ou « acte/étape ») dont le détail est affiché dans Statistiques
   openSteps: new Set(), // actes dont les étapes sont dépliées dans Réglages
+  transfer: { from: '', to: '', base: '', pairs: {}, skip: new Set() }, // outil de transfert (Réglages)
   openCats: new Set(), // catégories dépliées dans Réglages > Actes (toutes repliées à chaque arrivée sur la page)
   compare: { type: 'acts', a: '', b: '', actId: '' },
   // Statistiques : à la seconde près, ou arrondies à la minute supérieure. Choix mémorisé dans le navigateur.
@@ -81,6 +82,13 @@ const stepName = (act, stepId) => act?.steps?.find(s => s.id === stepId)?.name ?
 // Personnes ayant travaillé sur une durée.
 const recordPeople = r => (r.steps?.length ? [...new Set(r.steps.map(s => s.personId))] : [r.personId]);
 const recordPeopleNames = r => recordPeople(r).map(personName).join(', ');
+// Durée complète : non détaillée, ou détaillée avec toutes les étapes (non archivées) de l'acte.
+// Seules les durées complètes comptent dans le total d'un acte ; une durée partielle (ex. préparation seule)
+// compte uniquement dans les lignes de ses étapes. Vue « une personne » : son temps compte toujours.
+function isComplete(r) {
+  if (!r.steps?.length || r.personView) return true;
+  return activeSteps(actById(r.actId)).every(s => r.steps.some(x => x.stepId === s.id));
+}
 
 // Avec une personne choisie : une durée à étapes ne compte que le temps des étapes faites par cette personne.
 function forPerson(records, personId) {
@@ -92,7 +100,7 @@ function forPerson(records, personId) {
       continue;
     }
     const steps = r.steps.filter(s => s.personId === personId);
-    if (steps.length) out.push({ ...r, steps, personId, durationSec: sumSec(steps) });
+    if (steps.length) out.push({ ...r, steps, personId, durationSec: sumSec(steps), personView: true });
   }
   return out;
 }
@@ -115,7 +123,7 @@ function subject(key) {
 function subjectRecords(key, records) {
   const [actId, stepId] = key.split('/');
   const recs = records.filter(r => r.actId === actId);
-  if (!stepId) return recs;
+  if (!stepId) return recs.filter(isComplete);
   const out = [];
   for (const r of recs) {
     for (const s of r.steps ?? []) {
@@ -341,6 +349,17 @@ view.addEventListener('change', e => {
     renderView(true);
   } else if (el.dataset.default) {
     setDefaultPerson(el.dataset.id);
+  } else if (el.dataset.transfer) {
+    state.transfer[el.dataset.transfer] = el.value;
+    if (el.dataset.transfer !== 'base') Object.assign(state.transfer, { pairs: {}, skip: new Set() });
+    renderView(true);
+  } else if (el.dataset.transferPair) {
+    state.transfer.pairs[el.dataset.transferPair] = el.value;
+    renderView(true);
+  } else if (el.dataset.transferInclude) {
+    const { skip } = state.transfer;
+    if (el.checked) skip.delete(el.dataset.transferInclude); else skip.add(el.dataset.transferInclude);
+    renderView(true);
   } else if (el.dataset.stepEdit) {
     saveStepField(el);
   } else if (el.dataset.edit) {
@@ -380,6 +399,7 @@ view.addEventListener('click', e => {
     case 'step-up': moveStep(id, btn.dataset.step, -1); break;
     case 'step-down': moveStep(id, btn.dataset.step, 1); break;
     case 'step-remove': removeStep(id, btn.dataset.step); break;
+    case 'transfer-apply': applyTransfer(); break;
     case 'logout': logout(); break;
     case 'install': installApp(); break;
   }
@@ -564,7 +584,8 @@ function renderStats() {
     ${filtersHtml()}
     ${groups.length ? `
     <p class="hint">Cliquez sur un acte pour voir la répartition de ses durées et leur évolution.${anySteps
-      ? ' Les lignes ↳ détaillent les étapes : seules les durées saisies étape par étape y sont comptées.' : ''}${personSteps
+      ? ' Les lignes ↳ détaillent les étapes : seules les durées saisies étape par étape y sont comptées.'
+        + ' La ligne de l\'acte ne compte que les durées complètes (toutes les étapes remplies, ou non détaillées).' : ''}${personSteps
       ? ` Pour les actes à étapes, seul le temps des étapes faites par ${esc(personName(state.filters.personId))} est compté.` : ''}</p>
     <div class="table-wrap card">
       <table class="data stats-table">
@@ -966,6 +987,8 @@ function renderSettings() {
       </form>
     </section>
 
+    ${transferHtml()}
+
     <section class="card">
       <h2>Personnes</h2>
       ${people.length ? `<div class="table-wrap">
@@ -1021,6 +1044,157 @@ function renderSettings() {
         Android : menu ⋮ puis « Installer l'application » (ou « Ajouter à l'écran d'accueil »).</p>`}
     </section>
   `;
+}
+
+// ---- Transfert de durées vers une étape d'un autre acte (Réglages) ----
+// Ex. : les durées de « Préparation ovariectomie » deviennent l'étape « Préparation » de « Ovariectomie chatte »,
+// soit fusionnées avec la durée de cet acte du même jour et de la même espèce, soit en durée partielle.
+
+function transferPlan() {
+  const t = state.transfer;
+  const [toAct, toStep] = t.to.split('/');
+  if (!t.from || !toStep || t.from === toAct) return null;
+  // Seules les durées non détaillées de l'acte de départ sont transférées.
+  const sources = state.records.filter(r => r.actId === t.from && !r.steps?.length).sort((a, b) => a.date - b.date);
+  const targets = state.records.filter(r => r.actId === toAct && !r.steps?.some(s => s.stepId === toStep));
+  const rows = sources.map(src => ({
+    src,
+    include: !t.skip.has(src.id),
+    cands: targets.filter(r => dateKey(r.date) === dateKey(src.date) && r.species === src.species),
+  }));
+  // Associations choisies à la main d'abord, puis proposition automatique : la seule durée possible ce jour-là,
+  // si elle n'est pas déjà prise par une autre ligne.
+  const taken = new Set();
+  for (const row of rows) {
+    const chosen = t.pairs[row.src.id];
+    row.pair = chosen !== undefined && (chosen === '' || row.cands.some(c => c.id === chosen)) ? chosen : undefined;
+    if (row.pair && row.include) taken.add(row.pair);
+  }
+  for (const row of rows) {
+    if (row.pair !== undefined) continue;
+    const free = row.cands.filter(c => !taken.has(c.id));
+    row.pair = row.cands.length === 1 && free.length === 1 ? free[0].id : '';
+    if (row.pair && row.include) taken.add(row.pair);
+  }
+  return { toAct, toStep, rows };
+}
+
+function stepTargetOptions(selected) {
+  const acts = state.acts.filter(a => activeSteps(a).length).sort(byName);
+  return '<option value="">Choisir une étape…</option>' + acts.map(a => `<optgroup label="${esc(a.name)}">
+    ${activeSteps(a).map(s => `<option value="${esc(`${a.id}/${s.id}`)}" ${`${a.id}/${s.id}` === selected ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+  </optgroup>`).join('');
+}
+
+function transferHtml() {
+  const t = state.transfer;
+  const plan = transferPlan();
+  const toAct = plan ? actById(plan.toAct) : null;
+  const recById = id => state.records.find(r => r.id === id);
+  const active = plan ? plan.rows.filter(r => r.include) : [];
+  const merges = active.filter(r => r.pair);
+  const needBase = merges.some(r => !recById(r.pair)?.steps?.length);
+  const otherSteps = toAct ? activeSteps(toAct).filter(s => s.id !== plan.toStep) : [];
+  // Étape proposée pour la durée déjà enregistrée dans l'acte cible : la dernière autre étape (souvent la chirurgie).
+  if (plan && !otherSteps.some(s => s.id === t.base)) t.base = otherSteps[otherSteps.length - 1]?.id ?? '';
+
+  let body = '';
+  if (!t.from || !t.to) {
+    body = '<p class="muted">Choisissez l\'acte de départ et l\'étape d\'arrivée.</p>';
+  } else if (!plan) {
+    body = '<p class="error">L\'étape d\'arrivée doit appartenir à un autre acte que l\'acte de départ.</p>';
+  } else if (!plan.rows.length) {
+    body = '<p class="muted">Aucune durée non détaillée à transférer pour cet acte.</p>';
+  } else {
+    body = `
+    ${needBase ? `<label class="transfer-base"><span>Pour les fusions, la durée déjà enregistrée dans « ${esc(toAct.name)} » va dans l'étape</span>
+      <select data-transfer="base">${otherSteps.map(s => `<option value="${esc(s.id)}" ${s.id === t.base ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+    </label>` : ''}
+    <div class="table-wrap">
+      <table class="data transfer-table">
+        <thead><tr><th><span class="sr-only">Transférer</span></th><th>Date</th><th>Espèce</th><th>Personne</th><th class="num">Durée</th>
+          <th>Devient</th></tr></thead>
+        <tbody>${plan.rows.map(({ src, include, cands, pair }) => `<tr class="${include ? '' : 'archived'}">
+          <td><input type="checkbox" data-transfer-include="${esc(src.id)}" ${include ? 'checked' : ''} aria-label="Transférer cette durée"></td>
+          <td>${fmtDate(src.date)}</td>
+          <td>${esc(speciesLabel(src.species))}</td>
+          <td>${esc(personName(src.personId))}</td>
+          <td class="num">${fmtSec(src.durationSec)}</td>
+          <td>${cands.length ? `<select data-transfer-pair="${esc(src.id)}" ${include ? '' : 'disabled'}>
+              <option value="">Durée partielle (étape seule)</option>
+              ${cands.map(c => `<option value="${esc(c.id)}" ${c.id === pair ? 'selected' : ''}>Fusionner avec : ${esc(fmtSec(c.durationSec))} · ${esc(recordPeopleNames(c))}${c.steps?.length ? ' (détaillée)' : ''}</option>`).join('')}
+            </select>` : '<span class="muted">Durée partielle (rien d\'autre ce jour-là)</span>'}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>
+    <p class="button-row transfer-actions">
+      <button type="button" class="btn primary" data-action="transfer-apply" ${active.length ? '' : 'disabled'}>
+        Transférer ${active.length} durée${active.length > 1 ? 's' : ''}</button>
+      <span class="muted">${merges.length} fusion${merges.length > 1 ? 's' : ''} · ${active.length - merges.length} durée${active.length - merges.length > 1 ? 's' : ''} partielle${active.length - merges.length > 1 ? 's' : ''}</span>
+    </p>`;
+  }
+
+  return `<section class="card">
+    <h2>Transférer des durées vers une étape</h2>
+    <p class="hint">Pour rattacher les durées d'un acte (ex. une préparation) à une étape d'un autre acte (ex. l'ovariectomie).
+      Une durée peut être <strong>fusionnée</strong> avec la durée de l'autre acte du même jour et de la même espèce
+      (association proposée automatiquement quand il n'y en a qu'une : à vérifier), ou devenir une <strong>durée partielle</strong>,
+      comptée seulement dans les statistiques de son étape. Conseil : exportez l'historique en CSV avant, comme sauvegarde.</p>
+    <div class="filters">
+      <label><span>Durées de l'acte</span><select data-transfer="from">${actOptions(state.acts, t.from, 'Choisir un acte…')}</select></label>
+      <label><span>Vers l'étape</span><select data-transfer="to">${stepTargetOptions(t.to)}</select></label>
+    </div>
+    ${state.acts.some(a => activeSteps(a).length) ? body
+      : '<p class="muted">Aucun acte n\'a d\'étapes : créez d\'abord les étapes de l\'acte d\'arrivée (colonne Étapes ci-dessus).</p>'}
+  </section>`;
+}
+
+function applyTransfer() {
+  const plan = transferPlan();
+  if (!plan) return;
+  const rows = plan.rows.filter(r => r.include);
+  if (!rows.length) return;
+  const pairs = rows.filter(r => r.pair).map(r => r.pair);
+  if (new Set(pairs).size !== pairs.length) {
+    toast('Une même durée est choisie pour deux fusions : corrigez la colonne « Devient ».', true);
+    return;
+  }
+  const { base } = state.transfer;
+  const act = actById(plan.toAct);
+  const targetOf = id => state.records.find(r => r.id === id);
+  if (rows.some(r => r.pair && !targetOf(r.pair).steps?.length) && !base) {
+    toast("Choisissez l'étape de la durée déjà enregistrée.", true);
+    return;
+  }
+  const merges = pairs.length;
+  if (!confirm(`Transférer ${rows.length} durée${rows.length > 1 ? 's' : ''} vers « ${act.name} › ${stepName(act, plan.toStep)} » ?\n\n`
+    + `${merges} fusion${merges > 1 ? 's' : ''} (la durée de départ est réunie avec l'autre puis supprimée), `
+    + `${rows.length - merges} durée${rows.length - merges > 1 ? 's' : ''} partielle${rows.length - merges > 1 ? 's' : ''}.\n`
+    + 'Cette opération ne peut pas être annulée automatiquement.')) return;
+
+  const order = id => act.steps.findIndex(s => s.id === id);
+  // Le détail des parties du chronomètre ne correspond plus aux étapes : il est retiré.
+  const clean = { durationMin: deleteField(), parts: deleteField(), pauses: deleteField() };
+  const ops = [];
+  for (const { src, pair } of rows) {
+    const step = { stepId: plan.toStep, personId: src.personId, durationSec: src.durationSec };
+    if (!pair) {
+      ops.push({ type: 'update', name: 'records', id: src.id,
+        data: { ...clean, actId: plan.toAct, steps: [step], durationSec: src.durationSec } });
+      continue;
+    }
+    const tgt = targetOf(pair);
+    const existing = tgt.steps?.length ? tgt.steps : [{ stepId: base, personId: tgt.personId, durationSec: tgt.durationSec }];
+    const steps = [...existing, step].sort((a, b) => order(a.stepId) - order(b.stepId));
+    const pause = (tgt.pauseSec ?? 0) + (src.pauseSec ?? 0);
+    ops.push({ type: 'update', name: 'records', id: tgt.id, data: {
+      ...clean, steps, durationSec: sumSec(steps), personId: steps[0].personId, pauseSec: pause > 0 ? pause : deleteField(),
+    } });
+    ops.push({ type: 'delete', name: 'records', id: src.id });
+  }
+  batchWrite(ops);
+  Object.assign(state.transfer, { pairs: {}, skip: new Set() });
+  toast(`${rows.length} durée${rows.length > 1 ? 's' : ''} transférée${rows.length > 1 ? 's' : ''}`);
 }
 
 // ---- Étapes d'un acte (Réglages) ----
@@ -1302,7 +1476,7 @@ function stepsText(r) {
 // Détail affiché dans l'historique sous la durée.
 function durationDetail(r) {
   const pause = r.pauseSec ? `pause : ${fmtSec(r.pauseSec)}` : '';
-  const head = r.steps?.length ? [stepsText(r), pause].filter(Boolean).join(' · ')
+  const head = r.steps?.length ? [stepsText(r), pause, isComplete(r) ? '' : 'durée partielle'].filter(Boolean).join(' · ')
     : r.parts?.length > 1 && r.pauseSec ? partsText(r.parts, r.pauses)
       : pause;
   return r.pauseSec ? `${head} — total avec pauses : ${fmtSec(r.durationSec + r.pauseSec)}` : head;
@@ -1369,11 +1543,14 @@ function setupSteps(record = null) {
     }).join('');
     stepRows().forEach(row => setRowDuration(row, values.get(row.dataset.stepId)?.durationSec ?? 0));
 
-    let checked = true;
+    // Nouvelle durée : case décochée, sauf chronomètre passé par « Étape suivante ».
+    // Durée existante : cochée si elle est déjà détaillée.
+    let checked = record ? saved.length > 0 : chronoUsedSteps(chronoResult);
     if (record && !saved.length) {
       // Ancienne durée sans détail. Chronométrée en autant de parties que d'étapes : les parties sont placées
       // dans les étapes, dans l'ordre. Sinon, l'utilisateur coche la case pour la détailler à la main.
       if (record.parts?.length === entrySteps.length) {
+        checked = true;
         fillStepsFromParts(record.parts, record.parts.map((_, i) => i));
         note.textContent = `Les ${record.parts.length} parties chronométrées ont été placées dans les étapes, dans l'ordre : vérifiez les personnes puis enregistrez.`;
       } else {
@@ -1398,6 +1575,8 @@ function fillStepsFromParts(parts, partSteps) {
   rows.forEach((row, i) => setRowDuration(row, secs[i]));
   updateStepsTotal();
 }
+
+const chronoUsedSteps = result => !!result?.partSteps?.some(s => s > 0);
 
 function fillChronoSteps(result) {
   fillStepsFromParts(result.parts, result.partSteps ?? result.parts.map((_, i) => i));
@@ -1771,6 +1950,10 @@ function applyChronoResult(result) {
   fillPause(result.pauses.reduce((a, b) => a + b, 0));
   showPartsInfo(result);
   fillChronoSteps(result);
+  if (entrySteps.length && chronoUsedSteps(result)) {
+    $('#steps-toggle').checked = true;
+    applyStepMode();
+  }
 }
 
 const partMs = p => (p.e ?? Date.now()) - p.s;

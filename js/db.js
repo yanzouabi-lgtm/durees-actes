@@ -80,3 +80,16 @@ export const setErrorHandler = fn => { reportError = fn; };
 export const addItem = (name, data) => { addDoc(col(name), data).catch(reportError); };
 export const updateItem = (name, id, data) => { updateDoc(doc(col(name), id), data).catch(reportError); };
 export const deleteItem = (name, id) => { deleteDoc(doc(col(name), id)).catch(reportError); };
+
+// Plusieurs écritures appliquées ensemble (tout ou rien) : ops = [{ type: 'update'|'delete', name, id, data }].
+// Par paquets de 400 (Firestore limite un lot à 500 opérations).
+export function batchWrite(ops) {
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) {
+      const ref = doc(col(op.name), op.id);
+      if (op.type === 'delete') batch.delete(ref); else batch.update(ref, op.data);
+    }
+    batch.commit().catch(reportError);
+  }
+}

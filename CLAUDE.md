@@ -40,11 +40,17 @@ L'utilisateur est vétérinaire et débutant en code : expliquer les étapes hor
 - Choix de l'acte : champ de recherche qui filtre au fur et à mesure (mots dans le nom de l'acte ou de sa catégorie,
   accents et majuscules ignorés) ; la valeur reste dans un `<select name="actId">` caché.
 - Actes à étapes (Réglages > Actes > Étapes) : étapes nommées fixes par acte, chacune avec une personne proposée.
-  Saisie : case « Détailler par étape » (une durée + une personne par étape ; étape vide = non faite ; pause = total).
+  Saisie : case « Détailler par étape » (une durée + une personne par étape ; étape vide = non faite ; pause = total),
+  décochée par défaut ; cochée si la durée modifiée est déjà détaillée ou si le chrono a utilisé « Étape suivante ».
   Chronomètre : bouton « Étape suivante » (chaque partie garde son numéro d'étape `step`).
   Modifier une ancienne durée chronométrée en autant de parties que d'étapes : parties placées dans l'ordre ;
   sinon case décochée, à détailler à la main.
   Statistiques : lignes « ↳ étape » sous l'acte (seules les durées détaillées comptent) ; clé `idActe/idÉtape`.
+  Total de l'acte = durées complètes seulement (`isComplete` : non détaillée, ou toutes les étapes actives remplies) ;
+  une durée partielle (ex. préparation seule) ne compte que dans ses étapes.
+  Réglages > « Transférer des durées vers une étape » : déplace les durées non détaillées d'un acte dans une étape
+  d'un autre acte, fusionnées avec la durée du même jour et de la même espèce (proposée si unique) ou en partielle ;
+  écriture groupée (`batchWrite` dans `db.js`).
   Filtre Personne et comparaison de personnes : seulement le temps des étapes de cette personne (`forPerson`) ;
   l'objectif (acte entier) ne s'applique alors pas.
 - Espèces : liste fixe Chien, Chat, Lapin.

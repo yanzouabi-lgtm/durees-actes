@@ -363,3 +363,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .group-toggle .chevron { width: 1em; font-size: 0.9rem; }
 .group-count { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
 tr.group:has(.group-toggle):hover th { background: var(--grid); }
+
+/* Transfert de durées (Réglages) */
+.transfer-base { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0 0.75rem; }
+.transfer-table select { min-width: 260px; }
+.transfer-actions { align-items: center; margin: 0.75rem 0 0; }
