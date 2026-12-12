@@ -42,6 +42,7 @@ const state = {
   openSteps: new Set(), // actes dont les étapes sont dépliées dans Réglages
   transfer: { from: '', to: '', base: '', pairs: {}, skip: new Set() }, // outil de transfert (Réglages)
   openCats: new Set(), // catégories dépliées dans Réglages > Actes (toutes repliées à chaque arrivée sur la page)
+  openStatCats: new Set(), // catégories dépliées dans Statistiques (toutes repliées à chaque arrivée sur la page)
   compare: { type: 'acts', a: '', b: '', actId: '' },
   // Statistiques : à la seconde près, ou arrondies à la minute supérieure. Choix mémorisé dans le navigateur.
   precise: localStorage.precise !== '0',
@@ -267,6 +268,7 @@ function route() {
     state.openCats.clear();
     state.openSteps.clear();
   }
+  if (state.route === 'stats' && prev !== 'stats') state.openStatCats.clear();
   document.querySelectorAll('.topbar nav a').forEach(a => {
     a.classList.toggle('active', a.dataset.route === state.route);
   });
@@ -398,6 +400,10 @@ view.addEventListener('click', e => {
     case 'delete-category': deleteCategory(id); break;
     case 'toggle-steps':
       if (state.openSteps.has(id)) state.openSteps.delete(id); else state.openSteps.add(id);
+      renderView(true);
+      break;
+    case 'toggle-stat-cat':
+      if (state.openStatCats.has(id)) state.openStatCats.delete(id); else state.openStatCats.add(id);
       renderView(true);
       break;
     case 'toggle-cat':
@@ -606,9 +612,16 @@ function renderStats() {
           <th class="num" title="Moyenne moins objectif">Écart moyen</th>
           <th class="num" title="Part des durées inférieures ou égales à l'objectif">Dans l'objectif</th>
         </tr></thead>
-        <tbody>${groups.map(g => `
-          <tr class="group"><th colspan="12">${esc(g.category.name)}</th></tr>
-          ${g.acts.map(a => statRow(a.id) + stepsWithData(a).map(s => statRow(`${a.id}/${s.id}`, true)).join('')).join('')}`).join('')}
+        <tbody>${groups.map(g => {
+          // Dépliée si ouverte à la main, ou si c'est la seule catégorie affichée (filtre Catégorie ou Acte).
+          const open = state.openStatCats.has(g.category.id) || groups.length === 1;
+          return `<tr class="group"><th colspan="12">
+            <button type="button" class="group-toggle" data-action="toggle-stat-cat" data-id="${esc(g.category.id)}" aria-expanded="${open}">
+              <span class="chevron">${open ? '▾' : '▸'}</span> ${esc(g.category.name)}
+              <span class="group-count">${g.acts.length} acte${g.acts.length > 1 ? 's' : ''}</span>
+            </button></th></tr>
+          ${open ? g.acts.map(a => statRow(a.id) + stepsWithData(a).map(s => statRow(`${a.id}/${s.id}`, true)).join('')).join('') : ''}`;
+        }).join('')}
         </tbody>
       </table>
     </div>

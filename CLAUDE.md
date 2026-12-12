@@ -55,6 +55,8 @@ L'utilisateur est vétérinaire et débutant en code : expliquer les étapes hor
   l'objectif (acte entier) ne s'applique alors pas.
   Comparaison de deux personnes : ligne rappelant l'acte (et l'étape) comparés ; pour un acte à étapes,
   tableau « Par étape » (médiane et nombre par personne, durées partielles comprises).
+- Statistiques et Réglages > Actes : catégories repliables, toutes repliées à chaque arrivée sur la page
+  (sauf s'il n'y a qu'une catégorie affichée dans Statistiques).
 - Espèces : liste fixe Chien, Chat, Lapin.
 - Aucun nom de client ou d'animal stocké.
 - Archiver plutôt que supprimer les actes et les personnes (l'historique reste intact).
