@@ -324,7 +324,7 @@ function filtersHtml({ withAct = true } = {}) {
     ${withAct ? `<label><span>Acte</span><select data-filter="actId">${actOptions(state.acts, f.actId, 'Tous')}</select></label>` : ''}
     <label><span>Espèce</span><select data-filter="species">${options(SPECIES, f.species, { empty: 'Toutes' })}</select></label>
     <label><span>Personne</span><select data-filter="personId">${options(people, f.personId, { empty: 'Toutes' })}</select></label>
-    ${hasActiveFilter() ? '<button type="button" class="btn ghost" data-action="clear-filters">Effacer les filtres</button>' : ''}
+    ${hasActiveFilter() ? '<button type="button" class="btn clear" data-action="clear-filters">✕ Effacer les filtres</button>' : ''}
   </div>`;
 }
 
@@ -383,6 +383,14 @@ view.addEventListener('click', e => {
     case 'export': exportCsv(); break;
     case 'clear-filters':
       state.filters = { period: 'all', from: '', to: '', categoryId: '', actId: '', species: '', personId: '' };
+      renderView(true);
+      break;
+    case 'clear-compare':
+      Object.assign(state.compare, { a: '', b: '', actId: '' });
+      renderView(true);
+      break;
+    case 'clear-transfer':
+      state.transfer = { from: '', to: '', base: '', pairs: {}, skip: new Set() };
       renderView(true);
       break;
     case 'close-detail': state.selectedActId = null; renderView(true); break;
@@ -699,7 +707,8 @@ function compareHtml() {
       <td class="num">${key === 'n' ? sa.n : F(sa[key])}</td>
       <td class="num">${key === 'n' ? sb.n : F(sb[key])}</td>
       <td class="num muted">${key === 'n' ? sb.n - sa.n : F(disp(sb[key]) - disp(sa[key]), { signed: true })}</td></tr>`;
-    result = `<div class="compare-result">
+    result = `${compareSubjectHtml()}
+    <div class="compare-result">
       <div class="table-wrap">
         <table class="data compare-table">
           <thead><tr><th></th>
@@ -711,6 +720,7 @@ function compareHtml() {
             ${row('Min', 'min')}${row('Q1', 'q1')}${row('Q3', 'q3')}${row('Max', 'max')}
           </tbody>
         </table>
+        ${compareStepsHtml(a, b)}
       </div>
       ${sa.n && sb.n ? `<figure class="chart-card">
         <figcaption>Répartition des durées</figcaption>
@@ -730,9 +740,50 @@ function compareHtml() {
       ${c.type === 'people' ? `<label><span>Pour l'acte</span><select data-compare="actId">${actOptions(state.acts, c.actId, 'Tous les actes', { withSteps: true })}</select></label>` : ''}
       ${pick('a', 'Élément A')}
       ${pick('b', 'Élément B')}
+      ${c.a || c.b || c.actId ? '<button type="button" class="btn clear" data-action="clear-compare">✕ Effacer la sélection</button>' : ''}
     </div>
     ${result}
   </section>`;
+}
+
+// Deux personnes : rappelle en clair ce qui est comparé (la liste n'affiche que le nom de l'étape).
+function compareSubjectHtml() {
+  const c = state.compare;
+  if (c.type !== 'people') return '';
+  if (!c.actId) return '<p class="compare-subject">Tous les actes</p>';
+  const subj = subject(c.actId);
+  const note = subj.stepId
+    ? 'étape seule'
+    : subj.act?.steps?.length ? 'acte à étapes : temps des étapes faites par chaque personne' : '';
+  return `<p class="compare-subject"><strong>${esc(subj.fullName)}</strong>${note ? ` <span class="muted">· ${note}</span>` : ''}</p>`;
+}
+
+// Deux personnes sur un acte à étapes : détail des étapes faites par chacune.
+function compareStepsHtml(a, b) {
+  const c = state.compare;
+  if (c.type !== 'people' || !c.actId || c.actId.includes('/')) return '';
+  const act = actById(c.actId);
+  if (!act?.steps?.length) return '';
+  // Toutes les durées détaillées, y compris partielles (ex. préparation seule).
+  const base = filterRecords(state.records, state.filters, ['categoryId', 'actId', 'personId']);
+  const forStep = (personId, stepId) => subjectRecords(`${act.id}/${stepId}`, base)
+    .filter(r => r.personId === personId).map(r => r.durationSec);
+  const rows = act.steps
+    .map(st => ({ st, da: describe(forStep(c.a, st.id)), db: describe(forStep(c.b, st.id)) }))
+    .filter(x => x.da.n || x.db.n);
+  if (!rows.length) return '';
+  const cell = d => d.n ? `${F(d.median)} <small class="muted">(${d.n})</small>` : '<span class="muted">—</span>';
+  return `<h3 class="sub-title">Par étape <small class="muted">(médiane, nombre de mesures)</small></h3>
+    <table class="data compare-table">
+      <thead><tr><th>Étape</th>
+        <th class="num"><span class="swatch s1"></span>${esc(a.label)}</th>
+        <th class="num"><span class="swatch s2"></span>${esc(b.label)}</th>
+        <th class="num">Différence</th></tr></thead>
+      <tbody>${rows.map(({ st, da, db }) => `<tr><th scope="row">${esc(st.name)}</th>
+        <td class="num">${cell(da)}</td><td class="num">${cell(db)}</td>
+        <td class="num muted">${da.n && db.n ? F(disp(db.median) - disp(da.median), { signed: true }) : '—'}</td></tr>`).join('')}
+      </tbody>
+    </table>`;
 }
 
 // --- Graphiques (Chart.js) ---
@@ -1143,6 +1194,7 @@ function transferHtml() {
     <div class="filters">
       <label><span>Durées de l'acte</span><select data-transfer="from">${actOptions(state.acts, t.from, 'Choisir un acte…')}</select></label>
       <label><span>Vers l'étape</span><select data-transfer="to">${stepTargetOptions(t.to)}</select></label>
+      ${t.from || t.to ? '<button type="button" class="btn clear" data-action="clear-transfer">✕ Effacer la sélection</button>' : ''}
     </div>
     ${state.acts.some(a => activeSteps(a).length) ? body
       : '<p class="muted">Aucun acte n\'a d\'étapes : créez d\'abord les étapes de l\'acte d\'arrivée (colonne Étapes ci-dessus).</p>'}

@@ -53,6 +53,8 @@ L'utilisateur est vétérinaire et débutant en code : expliquer les étapes hor
   écriture groupée (`batchWrite` dans `db.js`).
   Filtre Personne et comparaison de personnes : seulement le temps des étapes de cette personne (`forPerson`) ;
   l'objectif (acte entier) ne s'applique alors pas.
+  Comparaison de deux personnes : ligne rappelant l'acte (et l'étape) comparés ; pour un acte à étapes,
+  tableau « Par étape » (médiane et nombre par personne, durées partielles comprises).
 - Espèces : liste fixe Chien, Chat, Lapin.
 - Aucun nom de client ou d'animal stocké.
 - Archiver plutôt que supprimer les actes et les personnes (l'historique reste intact).

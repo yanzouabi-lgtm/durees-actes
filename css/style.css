@@ -92,6 +92,9 @@ input:focus-visible, select:focus-visible, button:focus-visible, tr.clickable:fo
 .btn.ghost { border-color: transparent; background: transparent; }
 .btn.ghost:hover { background: var(--surface-2); }
 .btn.danger { color: var(--danger); }
+/* Boutons « Effacer les filtres / la sélection » : bien visibles à côté des listes. */
+.btn.clear { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
+.btn.clear:hover { background: var(--accent); color: #fff; }
 .btn.big { padding: 0.65rem 1.2rem; font-size: 1.05rem; }
 .btn.small { min-height: 30px; padding: 0.25rem 0.6rem; font-size: 0.85rem; }
 .icon-btn {
@@ -212,6 +215,8 @@ tr.archived { opacity: 0.55; }
 tr.step-row th { padding-left: 1.75rem; font-weight: 400; color: var(--text-secondary); }
 tr.step-row td { color: var(--text-secondary); }
 .sub-title { font-size: 0.95rem; margin: 0.5rem 0 0; }
+.compare-subject { margin: 0.25rem 0 0.75rem; }
+.compare-result .sub-title { margin-top: 1.25rem; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 0.4rem; }
 .swatch.s1 { background: var(--series-1); }
 .swatch.s2 { background: var(--series-2); }
