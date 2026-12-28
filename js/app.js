@@ -76,19 +76,35 @@ const sumSec = list => list.reduce((s, x) => s + x.durationSec, 0);
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ---- Actes à étapes ----
-// Un acte peut avoir des étapes { id, name, personId (proposée, '' = personne par défaut), archived }.
+// Un acte peut avoir des étapes { id, name, personId (proposée, '' = personne par défaut), archived, optional? }.
+// optional : étape facultative, faite seulement certaines fois (ex. radio lors d'une consultation pour boiterie).
 // Une durée détaillée par étape a steps: [{ stepId, personId, durationSec }] ; son durationSec en est la somme.
 const activeSteps = act => (act?.steps ?? []).filter(s => !s.archived);
+const hasOptionalSteps = act => activeSteps(act).some(s => s.optional);
 const stepName = (act, stepId) => act?.steps?.find(s => s.id === stepId)?.name ?? '(étape supprimée)';
 // Personnes ayant travaillé sur une durée.
 const recordPeople = r => (r.steps?.length ? [...new Set(r.steps.map(s => s.personId))] : [r.personId]);
 const recordPeopleNames = r => recordPeople(r).map(personName).join(', ');
-// Durée complète : non détaillée, ou détaillée avec toutes les étapes (non archivées) de l'acte.
+// Durée complète : non détaillée, ou détaillée avec toutes les étapes obligatoires (non archivées) de l'acte.
 // Seules les durées complètes comptent dans le total d'un acte ; une durée partielle (ex. préparation seule)
 // compte uniquement dans les lignes de ses étapes. Vue « une personne » : son temps compte toujours.
 function isComplete(r) {
   if (!r.steps?.length || r.personView) return true;
-  return activeSteps(actById(r.actId)).every(s => r.steps.some(x => x.stepId === s.id));
+  return activeSteps(actById(r.actId)).every(s => s.optional || r.steps.some(x => x.stepId === s.id));
+}
+
+// Déroulé d'une durée complète d'un acte à étapes facultatives : les étapes faites, sous la forme « =idA+idB »
+// (dans l'ordre de l'acte). Vide si la durée n'est pas détaillée, est partielle ou est vue pour une seule personne.
+function comboOf(r) {
+  const act = actById(r.actId);
+  if (!hasOptionalSteps(act) || !r.steps?.length || r.personView || !isComplete(r)) return '';
+  const order = id => act.steps.findIndex(s => s.id === id);
+  return '=' + r.steps.map(s => s.stepId).sort((a, b) => order(a) - order(b)).join('+');
+}
+
+function comboName(act, combo) {
+  const names = combo.slice(1).split('+').map(id => stepName(act, id));
+  return names.length === 1 ? `${names[0]} uniquement` : names.join(' + ');
 }
 
 // Avec une personne choisie : une durée à étapes ne compte que le temps des étapes faites par cette personne.
@@ -106,16 +122,20 @@ function forPerson(records, personId) {
   return out;
 }
 
-// Ce qu'on analyse dans les statistiques : un acte (clé « idActe ») ou une de ses étapes (« idActe/idÉtape »).
+// Ce qu'on analyse dans les statistiques : un acte (clé « idActe »), une de ses étapes (« idActe/idÉtape »)
+// ou un de ses déroulés (« idActe/=idA+idB », voir comboOf).
 function subject(key) {
-  const [actId, stepId] = key.split('/');
+  const [actId, sub] = key.split('/');
+  const combo = sub?.startsWith('=') ? sub : '';
+  const stepId = combo ? undefined : sub;
   const act = actById(actId);
   // L'objectif porte sur l'acte entier : il ne s'applique ni à une étape, ni au temps d'une seule personne.
-  const partial = stepId || (state.filters.personId && act?.steps?.length);
+  const partial = sub || (state.filters.personId && act?.steps?.length);
+  const subName = combo ? comboName(act, combo) : stepId ? stepName(act, stepId) : '';
   return {
-    key, act, actId, stepId,
-    name: stepId ? stepName(act, stepId) : actName(actId),
-    fullName: stepId ? `${actName(actId)} › ${stepName(act, stepId)}` : actName(actId),
+    key, act, actId, stepId, combo,
+    name: subName || actName(actId),
+    fullName: subName ? `${actName(actId)} › ${subName}` : actName(actId),
     target: !partial && act?.targetMin != null ? act.targetMin * 60 : null,
   };
 }
@@ -125,6 +145,7 @@ function subjectRecords(key, records) {
   const [actId, stepId] = key.split('/');
   const recs = records.filter(r => r.actId === actId);
   if (!stepId) return recs.filter(isComplete);
+  if (stepId.startsWith('=')) return recs.filter(r => comboOf(r) === stepId);
   const out = [];
   for (const r of recs) {
     for (const s of r.steps ?? []) {
@@ -565,7 +586,18 @@ function renderStats() {
   if (selected && !subjectRecords(selected, recs).length) state.selectedActId = null;
   // Étapes ayant des durées détaillées, dans l'ordre défini pour l'acte.
   const stepsWithData = a => (a.steps ?? []).filter(s => byAct.get(a.id).some(r => r.steps?.some(x => x.stepId === s.id)));
+  // Acte à étapes facultatives : déroulés rencontrés, du plus court (consultation seule) au plus complet.
+  const combosOf = a => {
+    const rank = c => c.slice(1).split('+').map(id => a.steps.findIndex(s => s.id === id));
+    return [...new Set(byAct.get(a.id).map(comboOf).filter(Boolean))].sort((x, y) => {
+      const [rx, ry] = [rank(x), rank(y)];
+      if (rx.length !== ry.length) return rx.length - ry.length;
+      const i = rx.findIndex((v, k) => v !== ry[k]);
+      return i < 0 ? 0 : rx[i] - ry[i];
+    });
+  };
   const anySteps = actsWithData.some(a => stepsWithData(a).length);
+  const anyCombos = actsWithData.some(a => combosOf(a).length);
   const personSteps = state.filters.personId && actsWithData.some(a => a.steps?.length);
 
   const statRow = (key, isStep = false) => {
@@ -586,6 +618,14 @@ function renderStats() {
       <td class="num">${s.target != null ? fmtPct(s.within) : '<span class="muted">—</span>'}</td>
     </tr>`;
   };
+  const caption = text => `<tr class="step-caption"><td colspan="12">${text}</td></tr>`;
+  const actRows = a => {
+    const combos = combosOf(a);
+    const steps = stepsWithData(a).map(s => statRow(`${a.id}/${s.id}`, true)).join('');
+    return statRow(a.id) + (combos.length
+      ? caption('Selon les étapes faites') + combos.map(c => statRow(`${a.id}/${c}`, true)).join('') + caption('Par étape') + steps
+      : steps);
+  };
 
   view.innerHTML = `
     <div class="page-head">
@@ -599,7 +639,8 @@ function renderStats() {
     ${groups.length ? `
     <p class="hint">Cliquez sur un acte pour voir la répartition de ses durées et leur évolution.${anySteps
       ? ' Les lignes ↳ détaillent les étapes : seules les durées saisies étape par étape y sont comptées.'
-        + ' La ligne de l\'acte ne compte que les durées complètes (toutes les étapes remplies, ou non détaillées).' : ''}${personSteps
+        + ' La ligne de l\'acte ne compte que les durées complètes (toutes les étapes obligatoires remplies, ou non détaillées).' : ''}${anyCombos
+      ? ' « Selon les étapes faites » sépare les durées d\'un même acte d\'après les étapes réellement réalisées.' : ''}${personSteps
       ? ` Pour les actes à étapes, seul le temps des étapes faites par ${esc(personName(state.filters.personId))} est compté.` : ''}</p>
     <div class="table-wrap card">
       <table class="data stats-table">
@@ -620,7 +661,7 @@ function renderStats() {
               <span class="chevron">${open ? '▾' : '▸'}</span> ${esc(g.category.name)}
               <span class="group-count">${g.acts.length} acte${g.acts.length > 1 ? 's' : ''}</span>
             </button></th></tr>
-          ${open ? g.acts.map(a => statRow(a.id) + stepsWithData(a).map(s => statRow(`${a.id}/${s.id}`, true)).join('')).join('') : ''}`;
+          ${open ? g.acts.map(actRows).join('') : ''}`;
         }).join('')}
         </tbody>
       </table>
@@ -647,14 +688,14 @@ function detailHtml(subj, records) {
     .filter(x => x.recs.length);
   const targetTile = s.target != null
     ? tile('Objectif', F(s.target), `${fmtPct(s.within)} des durées dans l'objectif`)
-    : subj.stepId || (state.filters.personId && act?.steps?.length)
+    : subj.stepId || subj.combo || (state.filters.personId && act?.steps?.length)
       ? tile('Objectif', '—', "l'objectif porte sur l'acte entier")
       : tile('Objectif', '—', 'à définir dans Réglages');
   return `<section class="card detail" id="act-detail">
     <div class="detail-head">
       <div>
         <h2>${esc(subj.fullName)}</h2>
-        <p class="muted">${esc(catName(act?.categoryId))}${subj.stepId ? ' · étape' : ''}${hasActiveFilter() ? ' · filtres appliqués' : ''}</p>
+        <p class="muted">${esc(catName(act?.categoryId))}${subj.stepId ? ' · étape' : subj.combo ? ' · selon les étapes faites' : ''}${hasActiveFilter() ? ' · filtres appliqués' : ''}</p>
       </div>
       <button type="button" class="btn ghost" data-action="close-detail">Fermer</button>
     </div>
@@ -1283,10 +1324,13 @@ function stepsEditorHtml(a) {
   const attrs = s => `data-id="${esc(a.id)}" data-step="${esc(s.id)}"`;
   return `<div class="steps-editor">
     <p class="hint">Pour un acte fait en plusieurs parties par des personnes différentes (ex. injection par le vétérinaire, puis tonte par un ASV).
-      À la saisie, chaque étape a sa durée et sa personne ; la personne choisie ici est proposée par défaut.</p>
+      À la saisie, chaque étape a sa durée et sa personne ; la personne choisie ici est proposée par défaut.<br>
+      <strong>Facultative</strong> : étape qui n'est pas faite à chaque fois (ex. radio lors d'une consultation pour boiterie).
+      Elle est à cocher à la saisie quand elle a eu lieu, et la durée est complète même sans elle.</p>
     ${steps.length ? `<ol class="steps-list">${steps.map((s, i) => `<li class="${s.archived ? 'archived' : ''}">
       <input type="text" data-step-edit="name" ${attrs(s)} value="${esc(s.name)}" aria-label="Nom de l'étape">
       <select data-step-edit="personId" ${attrs(s)} aria-label="Personne proposée">${stepPersonOptions(s.personId ?? '')}</select>
+      <label class="toggle"><input type="checkbox" data-step-edit="optional" ${attrs(s)} ${s.optional ? 'checked' : ''}> Facultative</label>
       <span class="step-buttons">
         <button type="button" class="icon-btn" data-action="step-up" ${attrs(s)} ${i ? '' : 'disabled'} title="Monter" aria-label="Monter">↑</button>
         <button type="button" class="icon-btn" data-action="step-down" ${attrs(s)} ${i < steps.length - 1 ? '' : 'disabled'} title="Descendre" aria-label="Descendre">↓</button>
@@ -1297,6 +1341,7 @@ function stepsEditorHtml(a) {
     <form class="add-form" data-add-step="${esc(a.id)}">
       <input type="text" name="name" placeholder="Nouvelle étape (ex. Tonte et désinfection)" required aria-label="Nom de la nouvelle étape">
       <select name="personId" aria-label="Personne proposée">${stepPersonOptions('')}</select>
+      <label class="toggle"><input type="checkbox" name="optional"> Facultative</label>
       <button type="submit" class="btn primary">Ajouter l'étape</button>
     </form>
   </div>`;
@@ -1311,7 +1356,9 @@ function addStep(form) {
   const fd = new FormData(form);
   const name = String(fd.get('name') ?? '').trim();
   if (!act || !name) return;
-  setSteps(act.id, [...(act.steps ?? []), { id: newId(), name, personId: String(fd.get('personId') ?? ''), archived: false }]);
+  setSteps(act.id, [...(act.steps ?? []), {
+    id: newId(), name, personId: String(fd.get('personId') ?? ''), archived: false, optional: fd.has('optional'),
+  }]);
   form.reset();
   toast('Étape ajoutée');
 }
@@ -1320,7 +1367,7 @@ function saveStepField(el) {
   const act = actById(el.dataset.id);
   if (!act) return;
   const field = el.dataset.stepEdit;
-  let value = el.value;
+  let value = el.type === 'checkbox' ? el.checked : el.value;
   if (field === 'name') {
     value = value.trim();
     if (!value) { toast('Le nom ne peut pas être vide.', true); renderView(true); return; }
@@ -1487,6 +1534,7 @@ function openEntry(record = null, chronoId = null) {
   setupSteps(record);
   if (c) {
     setStepPersons(c.form.stepPersons);
+    stepRows().forEach(row => { if (c.form.stepsDone?.includes(row.dataset.stepId)) setRowDone(row, true); });
     if (c.status === 'stopped') applyChronoResult(c.result);
   }
 
@@ -1564,12 +1612,21 @@ function personOptionsHtml(selected = '') {
 const stepRows = () => [...$('#steps-inputs').children];
 const stepMode = () => entrySteps.length > 0 && $('#steps-toggle').checked;
 
+// Étape facultative : sa case dit si elle a été faite cette fois ; décochée, ses champs sont masqués et ignorés.
+const doneBox = row => row.querySelector('[data-step-done]');
+function setRowDone(row, done) {
+  if (doneBox(row)) doneBox(row).checked = done;
+  row.querySelector('.step-entry-body').hidden = !!doneBox(row) && !done;
+}
+
+// ticked : étape facultative cochée (sa durée est alors exigée).
 function readSteps() {
   const val = (row, k) => row.querySelector(`[data-step-${k}]`).value;
   return stepRows().map(row => ({
     stepId: row.dataset.stepId,
     personId: val(row, 'person'),
-    durationSec: parseHMS(val(row, 'h'), val(row, 'm'), val(row, 's')),
+    ticked: !!doneBox(row)?.checked,
+    durationSec: doneBox(row)?.checked === false ? 0 : parseHMS(val(row, 'h'), val(row, 'm'), val(row, 's')),
   }));
 }
 
@@ -1585,6 +1642,7 @@ function setupSteps(record = null) {
   const act = actById(form.actId.value);
   const saved = record && record.actId === act?.id ? record.steps ?? [] : [];
   entrySteps = (act?.steps ?? []).filter(s => !s.archived || saved.some(x => x.stepId === s.id));
+  const flexible = hasOptionalSteps(act);
   const note = $('#steps-note');
   note.hidden = true;
   $('#steps-field').hidden = !entrySteps.length;
@@ -1597,7 +1655,9 @@ function setupSteps(record = null) {
       const v = values.get(s.id);
       const personId = v ? v.personId : entryPeople.some(p => p.id === s.personId) ? s.personId : fallback;
       return `<div class="step-entry" data-step-id="${esc(s.id)}">
-        <div class="step-entry-head"><span class="step-num">${i + 1}</span><strong>${esc(s.name)}</strong></div>
+        ${s.optional
+    ? `<label class="step-entry-head"><input type="checkbox" data-step-done><strong>${esc(s.name)}</strong> <small class="muted">facultative</small></label>`
+    : `<div class="step-entry-head"><span class="step-num">${i + 1}</span><strong>${esc(s.name)}</strong></div>`}
         <div class="step-entry-body">
           <select data-step-person aria-label="Personne pour : ${esc(s.name)}">${personOptionsHtml(personId)}</select>
           <span class="duration-inputs small">
@@ -1606,15 +1666,19 @@ function setupSteps(record = null) {
         </div>
       </div>`;
     }).join('');
-    stepRows().forEach(row => setRowDuration(row, values.get(row.dataset.stepId)?.durationSec ?? 0));
+    stepRows().forEach(row => {
+      setRowDuration(row, values.get(row.dataset.stepId)?.durationSec ?? 0);
+      setRowDone(row, values.has(row.dataset.stepId));
+    });
 
-    // Nouvelle durée : case décochée, sauf chronomètre passé par « Étape suivante ».
+    // Nouvelle durée : case décochée, sauf chronomètre passé par « Étape suivante » ou acte à étapes facultatives
+    // (il faut savoir quelles étapes ont été faites).
     // Durée existante : cochée si elle est déjà détaillée.
-    let checked = record ? saved.length > 0 : chronoUsedSteps(chronoResult);
+    let checked = record ? saved.length > 0 : flexible || chronoUsedSteps(chronoResult);
     if (record && !saved.length) {
       // Ancienne durée sans détail. Chronométrée en autant de parties que d'étapes : les parties sont placées
       // dans les étapes, dans l'ordre. Sinon, l'utilisateur coche la case pour la détailler à la main.
-      if (record.parts?.length === entrySteps.length) {
+      if (!flexible && record.parts?.length === entrySteps.length) {
         checked = true;
         fillStepsFromParts(record.parts, record.parts.map((_, i) => i));
         note.textContent = `Les ${record.parts.length} parties chronométrées ont été placées dans les étapes, dans l'ordre : vérifiez les personnes puis enregistrez.`;
@@ -1637,7 +1701,10 @@ function fillStepsFromParts(parts, partSteps) {
   if (!rows.length) return;
   const secs = rows.map(() => 0);
   parts.forEach((p, i) => { secs[Math.min(partSteps[i] ?? 0, rows.length - 1)] += p; });
-  rows.forEach((row, i) => setRowDuration(row, secs[i]));
+  rows.forEach((row, i) => {
+    setRowDuration(row, secs[i]);
+    if (secs[i] > 0) setRowDone(row, true);
+  });
   updateStepsTotal();
 }
 
@@ -1673,7 +1740,10 @@ function updateStepsTotal() {
     : `Total : ${fmtSec(steps.reduce((t, s) => t + s.durationSec, 0))}`;
 }
 
-$('#steps-inputs').addEventListener('input', updateStepsTotal);
+$('#steps-inputs').addEventListener('input', e => {
+  if ('stepDone' in e.target.dataset) setRowDone(e.target.closest('.step-entry'), e.target.checked);
+  updateStepsTotal();
+});
 $('#steps-toggle').addEventListener('change', () => {
   // En revenant à une durée unique, elle reprend le total des étapes déjà saisies.
   if (!$('#steps-toggle').checked) {
@@ -1882,7 +1952,8 @@ $('#chrono-badges').addEventListener('click', e => {
 // Acte, espèce et personne choisis sont mémorisés avec le chronomètre lié, pour pouvoir fermer la fenêtre.
 form.addEventListener('change', e => {
   if (e.target.name === 'actId') setupSteps(editing);
-  if (['actId', 'personId', 'species'].includes(e.target.name) || 'stepPerson' in e.target.dataset) saveChronoForm();
+  if (['actId', 'personId', 'species'].includes(e.target.name) || 'stepPerson' in e.target.dataset
+    || 'stepDone' in e.target.dataset) saveChronoForm();
 });
 
 form.addEventListener('submit', e => {
@@ -1898,9 +1969,11 @@ form.addEventListener('submit', e => {
   let duration;
   if (byStep) {
     const all = readSteps();
-    steps = all.filter(s => s.durationSec > 0);
+    steps = all.filter(s => s.durationSec > 0).map(({ stepId, personId, durationSec }) => ({ stepId, personId, durationSec }));
+    const missing = all.filter(s => s.ticked && s.durationSec === 0).map(s => `« ${entrySteps.find(x => x.id === s.stepId).name} »`);
     duration = all.some(s => s.durationSec == null) ? null : sumSec(steps);
     if (duration == null) errors.push("des durées d'étapes valides (nombres entiers)");
+    else if (missing.length) errors.push(`la durée de ${missing.join(' et de ')} (ou décochez-la)`);
     else if (!steps.length) errors.push("la durée d'au moins une étape");
     if (steps.some(s => !s.personId)) errors.push('la personne de chaque étape faite');
   } else {
@@ -2001,6 +2074,7 @@ function formSnapshot() {
     species: form.querySelector('input[name=species]:checked')?.value ?? '',
     personId: form.personId.value,
     stepPersons: Object.fromEntries(readSteps().map(s => [s.stepId, s.personId])),
+    stepsDone: readSteps().filter(s => s.ticked).map(s => s.stepId),
   };
 }
 
@@ -2045,12 +2119,15 @@ $('#chrono-box').addEventListener('click', e => {
       if (c.status === 'stopped') { chronoResult = null; showPartsInfo(null); }
       chronos.put({ ...c, status: 'running', result: undefined, parts: [...c.parts, { s: now, e: null, step: currentStep(c) }] });
     }
-  } else if (action === 'next' && c && (c.status === 'running' || c.status === 'paused')) {
-    // Étape suivante : termine l'étape en cours (si elle tourne) et démarre aussitôt la suivante.
+  } else if ((action === 'next' || action === 'goto') && c && (c.status === 'running' || c.status === 'paused')) {
+    // Étape suivante, ou étape choisie (acte à étapes facultatives) : termine l'étape en cours (si elle tourne)
+    // et démarre aussitôt l'autre. Revenir à une étape déjà faite est possible : ses parties s'additionnent.
+    const step = action === 'goto' ? Number(e.target.closest('[data-chrono]').dataset.step) : currentStep(c) + 1;
     const parts = c.parts.map(p => ({ ...p }));
     if (c.status === 'running') parts[parts.length - 1].e = now;
-    parts.push({ s: now, e: null, step: currentStep(c) + 1 });
-    chronos.put({ ...c, status: 'running', parts });
+    parts.push({ s: now, e: null, step });
+    if (stepRows()[step]) setRowDone(stepRows()[step], true);
+    chronos.put({ ...c, status: 'running', parts, form: formSnapshot() });
   } else if (action === 'pause' && c?.status === 'running') {
     const parts = c.parts.map(p => ({ ...p }));
     parts[parts.length - 1].e = now;
@@ -2101,7 +2178,9 @@ function updateChronoUi() {
   const cur = currentStep(st);
   const stepEl = $('#chrono-step');
   stepEl.hidden = !steps.length;
-  if (steps.length) stepEl.textContent = `Étape ${Math.min(cur, steps.length - 1) + 1}/${steps.length} : ${steps[Math.min(cur, steps.length - 1)].name}`;
+  const flexible = steps.some(s => s.optional);
+  const curShown = Math.min(cur, steps.length - 1);
+  if (steps.length) stepEl.textContent = `Étape ${flexible ? '' : `${curShown + 1}/${steps.length} `}: ${steps[curShown].name}`;
 
   // Pause en cours
   const pauseEl = $('#chrono-pause');
@@ -2124,7 +2203,18 @@ function updateChronoUi() {
   show('start', st.status !== 'running');
   $('[data-chrono=start]').textContent = st.status === 'idle' ? 'Démarrer' : 'Reprendre';
   show('pause', st.status === 'running');
-  show('next', (st.status === 'running' || st.status === 'paused') && cur < steps.length - 1);
+  const active = st.status === 'running' || st.status === 'paused';
+  show('next', active && !flexible && cur < steps.length - 1);
+  // Étapes facultatives : un bouton par autre étape, pour passer directement à celle qui est faite.
+  // (Recréés seulement si la liste change, comme les pastilles.)
+  const gotoBox = $('#chrono-goto');
+  gotoBox.hidden = !(active && flexible);
+  const gotoHtml = gotoBox.hidden ? '' : '<span class="muted">Passer à :</span>' + steps.map((s, i) => (i === curShown ? ''
+    : `<button type="button" class="btn" data-chrono="goto" data-step="${i}">${esc(s.name)}</button>`)).join('');
+  if (gotoBox.dataset.html !== gotoHtml) {
+    gotoBox.dataset.html = gotoHtml;
+    gotoBox.innerHTML = gotoHtml;
+  }
   $('[data-chrono=next]').textContent = st.status === 'paused' ? 'Reprendre à l\'étape suivante' : 'Étape suivante';
   show('stop', st.status === 'running' || st.status === 'paused');
   show('reset', st.status !== 'idle');

@@ -16,7 +16,7 @@ L'utilisateur est vétérinaire et débutant en code : expliquer les étapes hor
 ## Modèle de données (`users/{uid}/…`)
 - `categories` : `{ name, order }` (départ : consultation, chirurgie, preop).
 - `acts` : `{ name, categoryId, targetMin|null, archived, steps? }`.
-  `steps` = étapes d'un acte fait par plusieurs personnes : `[{ id, name, personId ('' = personne par défaut), archived }]`
+  `steps` = étapes d'un acte fait par plusieurs personnes : `[{ id, name, personId ('' = personne par défaut), archived, optional? }]`
   (une étape déjà utilisée est archivée, pas supprimée).
 - `people` : `{ name, role: 'Vétérinaire'|'ASV', archived, isDefault }` (une seule `isDefault: true`).
 - `records` : `{ actId, personId, species: 'chien'|'chat'|'lapin', durationSec, pauseSec?, parts?, pauses?, steps?, date: Timestamp, createdAt }`.
@@ -55,6 +55,12 @@ L'utilisateur est vétérinaire et débutant en code : expliquer les étapes hor
   l'objectif (acte entier) ne s'applique alors pas.
   Comparaison de deux personnes : ligne rappelant l'acte (et l'étape) comparés ; pour un acte à étapes,
   tableau « Par étape » (médiane et nombre par personne, durées partielles comprises).
+- Étapes facultatives (`optional`, case « Facultative » dans Réglages) : pour un acte au déroulé variable
+  (ex. consultation pour boiterie : + radio, + cathéter/sédation). Saisie : case à cocher par étape facultative
+  (cochée = durée exigée ; décochée = champs masqués, étape non enregistrée) ; « Détailler par étape » cochée par défaut pour ces actes.
+  Chronomètre : un bouton par autre étape (ordre libre, retour possible) au lieu de « Étape suivante ».
+  Une durée est complète sans les étapes facultatives. Statistiques : lignes « Selon les étapes faites »
+  (un déroulé = une combinaison d'étapes, clé `idActe/=idA+idB`, `comboOf`), masquées avec le filtre Personne.
 - Statistiques et Réglages > Actes : catégories repliables, toutes repliées à chaque arrivée sur la page
   (sauf s'il n'y a qu'une catégorie affichée dans Statistiques).
 - Espèces : liste fixe Chien, Chat, Lapin.

@@ -214,6 +214,7 @@ tr.archived { opacity: 0.55; }
 .compare-result { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; align-items: start; }
 tr.step-row th { padding-left: 1.75rem; font-weight: 400; color: var(--text-secondary); }
 tr.step-row td { color: var(--text-secondary); }
+tr.step-caption td { padding: 0.35rem 0.75rem 0.1rem 1.75rem; font-size: 0.8rem; font-style: italic; text-align: left; color: var(--text-secondary); border-bottom: none; }
 .sub-title { font-size: 0.95rem; margin: 0.5rem 0 0; }
 .compare-subject { margin: 0.25rem 0 0.75rem; }
 .compare-result .sub-title { margin-top: 1.25rem; }
@@ -243,6 +244,9 @@ tr.steps-row > td { background: var(--surface-2); white-space: normal; }
 .steps-inputs { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.4rem; }
 .step-entry { border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.7rem; }
 .step-entry-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem; }
+label.step-entry-head { cursor: pointer; }
+.step-entry-head:has(+ [hidden]) { margin-bottom: 0; }
+#chrono-goto { align-items: center; }
 .step-num {
   display: inline-flex; align-items: center; justify-content: center;
   width: 1.5rem; height: 1.5rem; border-radius: 50%;
